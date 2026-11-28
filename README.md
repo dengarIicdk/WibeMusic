@@ -8,9 +8,9 @@
 
 | что | ссылка |
 |---|---|
-| Android APK (0.4.2, автономный, 3,1 МБ) | [WibeMusic-Android-0.4.2.apk](https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.2/WibeMusic-Android-0.4.2.apk) · [постоянная ссылка](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Android.apk) |
-| Windows-установщик (0.4.2, 253 МБ) | [WibeMusic-Setup.exe](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Setup.exe) |
-| все файлы и заметки | [релиз v0.4.2](https://github.com/dengarIicdk/WibeMusic/releases/tag/v0.4.2) |
+| Android APK (0.4.3, автономный, 3,2 МБ) | [WibeMusic-Android-0.4.3.apk](https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.3/WibeMusic-Android-0.4.3.apk) · [постоянная ссылка](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Android.apk) |
+| Windows-установщик (0.4.3, 253 МБ) | [WibeMusic-Setup.exe](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Setup.exe) |
+| все файлы и заметки | [релиз v0.4.3](https://github.com/dengarIicdk/WibeMusic/releases/tag/v0.4.3) |
 
 Ссылки ведут на прошитые файлы GitHub Releases, страница лишь собирает их в одном месте.
 
@@ -25,7 +25,9 @@
 
 ## Android
 
-[Откройте релизы WibeMusic](https://github.com/dengarIicdk/WibeMusic/releases/latest) и скачайте APK `WibeMusic-Android-0.4.2.apk` (та же сборка по постоянной ссылке — `WibeMusic-Android.apk`). Для сборки с последнего push откройте раздел Actions репозитория, выберите запуск `Android APK` и скачайте artifact.
+[Откройте релизы WibeMusic](https://github.com/dengarIicdk/WibeMusic/releases/latest) и скачайте APK `WibeMusic-Android-0.4.3.apk` (та же сборка по постоянной ссылке — `WibeMusic-Android.apk`). Для сборки с последнего push откройте раздел Actions репозитория, выберите запуск `Android APK` и скачайте artifact.
+
+С версии 0.4.3 приложение ищет и скачивает музыку **само**: вкладка «Поиск» работает с hitmox и muzofond прямо с телефона (поток слушается сразу, ↓ сохраняет файл), а скачанное уходит в `.zip`-сохранение и открывается на ПК. ПК и сервер для поиска больше не нужны.
 
 С версии 0.4.2 адрес сервера вводить не нужно: приложение ищет его в домашней сети по UDP (порт 8099) и подключается к найденному WibeMusic само. Ручной ввод остался для `https://` и VPS.
 
