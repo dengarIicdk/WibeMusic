@@ -85,18 +85,18 @@ class SyncService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        val n = builder
+        builder
             .setContentTitle("WibeMusic: библиотека в телефон")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Стоп", stop)
-            .build()
+        // прогресс ставится на builder: у Notification такого метода нет
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && total > 0) {
-            n.setProgress(100, (done * 100 / total).coerceIn(0, 100), false)
+            builder.setProgress(100, (done * 100 / total).coerceIn(0, 100), false)
         }
-        return n
+        return builder.build()
     }
 
     private fun notify(n: Notification) {
