@@ -8,7 +8,7 @@ import { useHubEvent } from '../lib/events';
 import { DOWNLOAD_ACTIVE, fmtWhen, providerLabel, warningText } from '../lib/format';
 import { useAsync } from '../lib/hooks';
 import { canPlay, playSongs } from '../lib/player';
-import { Link } from '../lib/router';
+import { Link, navigate } from '../lib/router';
 import { attempt } from '../lib/ui';
 
 export function DownloadDetailPage({ id }: { id: number }) {
@@ -49,6 +49,13 @@ export function DownloadDetailPage({ id }: { id: number }) {
     setBusy(null);
   };
 
+  const dismiss = async () => {
+    setBusy('dismiss');
+    const r = await attempt(() => api.dismissDownload(item.id));
+    setBusy(null);
+    if (r) navigate('/downloads', { replace: true });
+  };
+
   const submitUrl = (e: FormEvent) => {
     e.preventDefault();
     const u = url.trim();
@@ -78,7 +85,11 @@ export function DownloadDetailPage({ id }: { id: number }) {
             <Notice key={i}>{warningText(w)}</Notice>
           ))}
           {item.status === 'needs_review' && (
-            <Notice kind="info">Подходящий файл не найден автоматически. Выберите вариант ниже или вставьте ссылку на страницу трека.</Notice>
+            <Notice kind="info">
+              {candidates.length
+                ? 'Подходящий файл не найден автоматически. Выберите вариант ниже или вставьте ссылку на страницу трека.'
+                : 'Источники не знают эту песню: ни один вариант не нашёлся. «Повторить поиск» даст тот же ответ — поможет своя ссылка (hitmoz, YouTube) или поиск в каталоге по названию.'}
+            </Notice>
           )}
           {item.liked && item.status !== 'done' && (
             <Notice kind="info">Загрузка по ♥: песня попадёт в «Понравившиеся», когда файл скачается.</Notice>
@@ -98,6 +109,16 @@ export function DownloadDetailPage({ id }: { id: number }) {
             {item.status === 'done' && item.nd_song_id && canPlay() && (
               <Button small variant="primary" icon="play" onClick={() => playSongs([item.nd_song_id as string])}>
                 Слушать
+              </Button>
+            )}
+            {item.status !== 'done' && (
+              <Link to={withQuery('/search', { q: `${item.artist} ${item.title}`.trim() })} className="inline-flex min-h-9 items-center gap-1 rounded-full bg-raised px-3.5 text-sm">
+                <Icon name="search" size={16} /> Найти в каталоге
+              </Link>
+            )}
+            {item.status !== 'downloading' && (
+              <Button small variant="ghost" icon="x" busy={busy === 'dismiss'} onClick={dismiss}>
+                Убрать из загрузок
               </Button>
             )}
             {item.status === 'done' && item.track_id && (

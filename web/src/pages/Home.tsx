@@ -3,7 +3,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { ChartsRow } from '../components/Charts';
 import { VibeModes } from '../components/VibeModes';
 import { WaveHero } from '../components/WaveHero';
-import { ErrorState, SectionTitle, Spinner } from '../components/ui';
+import { ErrorState, SectionTitle, SkeletonRows } from '../components/ui';
 import { useDesktop } from '../lib/desktop';
 import { useHubEvent } from '../lib/events';
 import { useAsync } from '../lib/hooks';
@@ -46,9 +46,7 @@ export function HomePage() {
       </div>
 
       {res.loading ? (
-        <div className="flex justify-center py-10">
-          <Spinner className="text-accent" />
-        </div>
+        <SkeletonRows n={4} />
       ) : res.error ? (
         <ErrorState text={res.error} onRetry={() => res.reload()} />
       ) : d ? (

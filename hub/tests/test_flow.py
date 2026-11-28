@@ -334,6 +334,41 @@ async def test_review_does_not_block_playlist_and_clear_keeps_delayed_insertion_
     assert r.status_code == 200 and r.json()["removed"] == 2, r.text
 
 
+async def test_dismiss_removes_a_not_found_item_and_keeps_the_playing_one(env):
+    """«Убрать» вместо «повторить»: у ненайденной песни нет файла, и держать её в списке незачем. Идущую
+    загрузку пакетное удаление пропускает, а не ломает."""
+    c = env["client"]
+    r = await c.post("/api/downloads", json={"items": [{"artist": "Неизвестный", "title": "Демо"},
+                                                       {"artist": "Кино", "title": "Группа крови"}]})
+    assert r.status_code == 200, r.text
+    await drain_jobs()
+    items = (await c.get("/api/downloads")).json()
+    review = next(i for i in items if i["status"] == "needs_review")
+    done = next(i for i in items if i["status"] == "done")
+
+    r = await c.post(f"/api/downloads/items/{review['id']}/dismiss")
+    assert r.status_code == 200 and r.json()["removed"] == 1, r.text
+    left = (await c.get("/api/downloads")).json()
+    assert [i["id"] for i in left] == [done["id"]], "готовую загрузку убирать не должны были"
+
+    # пакетно: идущую в очередь пропускаем, ненайденные убираем
+    r = await c.post("/api/downloads", json={"items": [{"artist": "Ещё один", "title": "Нет его"},
+                                                       {"artist": "Кино", "title": "Группа крови"}]})
+    await drain_jobs()
+    ids = [i["id"] for i in (await c.get("/api/downloads")).json() if i["status"] == "needs_review"]
+    r = await c.post("/api/downloads/dismiss", json={"ids": ids})
+    assert r.status_code == 200 and r.json()["removed"] == len(ids), r.text
+    assert not [i for i in (await c.get("/api/downloads")).json() if i["status"] == "needs_review"]
+
+
+async def test_a_running_download_cannot_be_dismissed(env):
+    c = env["client"]
+    r = await c.post("/api/downloads", json={"items": [{"artist": "Кино", "title": "Группа крови"}]})
+    item = r.json()["items"][0]
+    r = await c.post(f"/api/downloads/items/{item['id']}/dismiss")
+    assert r.status_code == 409, r.text
+
+
 def add_reuploads(env, *, has_track: bool = True) -> FakeProvider:
     """YouTube re-uploads as a source: the copy titled "(без цензуры)", or nothing."""
     from app.services import svc

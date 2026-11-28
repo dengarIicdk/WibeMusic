@@ -15,15 +15,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class SourcesCfg(BaseModel):
     # Russian tracks: official YouTube Music copies are often edited since the 2026 law, so they come last,
     # after SoundCloud and re-uploads by small channels
-    ru: list[str] = ["hitmoz", "hitmos_fm", "soundcloud", "yt_reupload", "ytdlp"]
+    # free catalogs (audius, archive, jamendo) come after the fast scrapers: they are fallbacks that still find
+    # something when the scrapers are down, and extra results in the Files tab search
+    ru: list[str] = ["hitmoz", "hitmos_fm", "soundcloud", "yt_reupload", "ytdlp", "audius", "archive", "jamendo"]
     # hitmoz first: a YouTube file opens only after the ad before the video (`ytdlp.MAX_AD_WAIT_S`)
-    default: list[str] = ["hitmoz", "ytdlp"]
+    default: list[str] = ["hitmoz", "ytdlp", "audius", "archive", "jamendo"]
     # Tried only by downloads, after regular sources fail; never part of page prefetch.
-    download_fallback: list[str] = ["soundcloud"]
+    download_fallback: list[str] = ["soundcloud", "audius", "archive", "jamendo"]
     # re-uploads by small channels: an explicit Russian track takes one when no copy above is known to be uncensored
     reuploads: list[str] = ["yt_reupload", "soundcloud"]
     # a source's files uploaded on or after the date are not taken by listening and downloads (the Files tab shows them)
     uploaded_before: dict[str, date] = {"soundcloud": date(2026, 5, 1)}
+    # sources never asked at all: in Russia SoundCloud answers by timeout and its songs do not play, so the desktop
+    # app blocks it (`sources.blocked: [soundcloud]`) instead of paying seconds per track and finding nothing
+    blocked: list[str] = []
 
 
 class HitmozCfg(BaseModel):
@@ -35,6 +40,28 @@ class HitmozCfg(BaseModel):
 
 class HitmosFmCfg(BaseModel):
     domains: list[str] = ["rus.hitmos.fm"]
+    rate_per_sec: float = 1.0
+
+
+class AudiusCfg(BaseModel):
+    """Audius: public discovery API, no key. `api_url` returns the list of healthy hosts."""
+
+    api_url: str = "https://api.audius.co"
+    app_name: str = "WibeMusic"
+    rate_per_sec: float = 1.0
+
+
+class ArchiveCfg(BaseModel):
+    """Internet Archive: advanced search + metadata, no key (be gentle: one request per second at most)."""
+
+    rate_per_sec: float = 0.5
+    max_items: int = 8
+
+
+class JamendoCfg(BaseModel):
+    """Jamendo: needs a free personal `client_id`; without it the source is not registered."""
+
+    client_id: str = ""
     rate_per_sec: float = 1.0
 
 
@@ -105,6 +132,10 @@ class UploadsCfg(BaseModel):
 class LibraryCfg(BaseModel):
     trash_days: int = 30
     backup_hour: int = 4
+    # «Ещё» → «Хранилище»: где лежит музыка и какие ещё папки со своей коллекцией показывать.
+    # Пусто — папка по умолчанию (%USERPROFILE%\Music\WibeMusic). Применяется при следующем запуске.
+    music_root: str = ""
+    folders: list[str] = []
 
 
 class MixesCfg(BaseModel):
@@ -126,6 +157,15 @@ class MixesCfg(BaseModel):
     }
 
 
+class NetCfg(BaseModel):
+    """Сеть и ускорение: прокси для источников (в РФ часть сайтов отвечает медленно или не отвечает вовсе).
+    Меняется из приложения: «Ещё» → «Сеть и ускорение». Пустой прокси — прямое подключение."""
+
+    proxy: str = ""  # http://host:port или socks5://host:port
+    # какие хосты идут через прокси: "*" — все, иначе домены через запятую (youtube.com,googlevideo.com)
+    proxy_hosts: str = ""
+
+
 class AnalyticsCfg(BaseModel):
     """The admin's insights (INSIGHTS.md 7)."""
 
@@ -141,6 +181,9 @@ class AppConfig(BaseModel):
     hitmos_fm: HitmosFmCfg = HitmosFmCfg()
     soulseek: SoulseekCfg = SoulseekCfg()
     ytdlp: YtdlpCfg = YtdlpCfg()
+    audius: AudiusCfg = AudiusCfg()
+    archive: ArchiveCfg = ArchiveCfg()
+    jamendo: JamendoCfg = JamendoCfg()
     matching: MatchingCfg = MatchingCfg()
     postcheck: PostcheckCfg = PostcheckCfg()
     catalog: CatalogCfg = CatalogCfg()
@@ -148,6 +191,7 @@ class AppConfig(BaseModel):
     uploads: UploadsCfg = UploadsCfg()
     library: LibraryCfg = LibraryCfg()
     mixes: MixesCfg = MixesCfg()
+    net: NetCfg = NetCfg()
     analytics: AnalyticsCfg = AnalyticsCfg()
 
 
@@ -187,6 +231,10 @@ class Settings(BaseSettings):
     # the owner: access requests come to this address, and approval links in its letters lead to public_hub_url
     owner_email: str = ""
     log_level: str = "INFO"
+    # port the Hub listens on (the launcher passes it); shown on the «С телефона» screen
+    hub_port: int = 8080
+    # where hub.log / navidrome.log / shell.log live (the launcher passes its LOG_DIR)
+    log_dir: Path | None = None
 
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_api_key: str = ""
@@ -201,6 +249,9 @@ class Settings(BaseSettings):
     # without the audio term
     embedder_url: str = "http://embedder:8090"
     embedder_token: str = ""
+    # search by meaning: how long a search waits for the model before saying it is unavailable (a cold model on a
+    # weak machine may need more; a search must never hang on it)
+    semantic_timeout_s: float = 1.5
     # how long a mix build waits for the embedder to embed new candidates, and how often it asks (tests set 0)
     mix_embed_wait_s: float = 180
     mix_poll_s: float = 5
@@ -247,6 +298,10 @@ class Settings(BaseSettings):
     @property
     def backups_dir(self) -> Path:
         return self.music_root / ".backups"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.log_dir or (self.data_dir / "logs")
 
     @property
     def db_path(self) -> Path:

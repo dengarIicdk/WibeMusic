@@ -6,7 +6,8 @@ import { STANDALONE } from '../lib/embedded';
 import { addToQueue, next, playNext, stopListening, useListen, type ListenTrack } from '../lib/listen';
 import { canPlayAll } from '../lib/player';
 import { enc, navigate } from '../lib/router';
-import { attempt } from '../lib/ui';
+import { isOffline } from '../lib/netmode';
+import { attempt, toast } from '../lib/ui';
 import { artistSeed, canWave, startWave, trackSeed } from '../lib/wave';
 import { Icon, type IconName } from './Icon';
 import { PlaylistPicker, type PlaylistPick } from './pickers';
@@ -60,6 +61,10 @@ async function addToPlaylist(track: MenuTrack, pick: PlaylistPick): Promise<bool
     return !!r;
   }
   if (!track.ref) return false;
+  if (isOffline()) {
+    toast('Офлайн-режим: скачивание выключено', 'info');
+    return false;
+  }
   const r = await attempt(
     () =>
       api.download({

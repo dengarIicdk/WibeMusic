@@ -63,7 +63,9 @@ def yandex_client(token: str | None = None) -> Any:
 
     Client._Client__notice_displayed = True  # silence the banner the library prints to stdout
     s = get_settings()
-    proxy = s.outbound_proxy if s.outbound_proxy and YANDEX_API_HOST in s.proxy_hosts else None
+    from app.net import proxy_for_host
+
+    proxy = proxy_for_host(YANDEX_API_HOST)
     return Client(token, request=Request(proxy_url=proxy, timeout=YANDEX_TIMEOUT_S), language="ru")
 
 

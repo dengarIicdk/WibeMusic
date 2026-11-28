@@ -3,6 +3,7 @@ import { ApiError, api } from '../api/client';
 import type { MixMode, PlayEventIn, WaveLang, WaveOrigin, WaveOut, WaveSeedIn, WaveTrackOut } from '../api/types';
 import { EMBEDDED } from './embedded';
 import { getListenState, listenAll, replaceUpcoming, type ListenTrack } from './listen';
+import { isOffline } from './netmode';
 import { canPlayAll, canPlayWave, playWave } from './player';
 import { onPlayEvent } from './plays';
 import { toastError } from './ui';
@@ -148,7 +149,11 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
   starting = seedKey(seed);
   emit();
   try {
-    const body = { origin, client: EMBEDDED ? 'pwa-app' : 'pwa', mode: options.mode ?? null, lang: options.lang ?? null };
+    const body = {
+      origin, client: EMBEDDED ? 'pwa-app' : 'pwa', mode: options.mode ?? null, lang: options.lang ?? null,
+      // офлайн-режим приложения: сервер не спрашивает сеть, волна собирается из своей библиотеки
+      ...(isOffline() ? { only_library: true } : {}),
+    };
     let w: WaveOut;
     try {
       w = await api.waveStart({ ...body, seed: seed ?? null });
@@ -167,8 +172,17 @@ export async function startWave(seed: WaveSeedIn | null | undefined, origin: Wav
       if (!found) throw e;
       w = found;
     }
+    // Источники ещё считают (`pending`): один короткий повтор вместо пустого экрана и красной плашки.
+    if (!w.tracks.length && w.pending) {
+      await new Promise((r) => setTimeout(r, 1200));
+      try {
+        w = await api.waveNext(w.session_id, { played: [], queued: [] });
+      } catch {
+        /* ниже — обычная проверка на пусто */
+      }
+    }
     if (!w.tracks.length) {
-      toastError('Волна пока пустая: попробуйте чуть позже');
+      toastError('Волна не собралась: проверьте интернет или включите офлайн-режим в «Ещё»');
       return false;
     }
     if (canPlayWave()) {

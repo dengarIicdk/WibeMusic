@@ -128,7 +128,9 @@ TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
 def make_client() -> AsyncOpenAI:
     s = get_settings()
     host = httpx.URL(s.llm_base_url).host
-    proxy = s.outbound_proxy if s.outbound_proxy and host in s.proxy_hosts else None
+    from app.net import proxy_for_host
+
+    proxy = proxy_for_host(host)
     http_client = httpx.AsyncClient(proxy=proxy, timeout=s.llm_timeout_s)
     headers = {"HTTP-Referer": "https://github.com/homemusic", "X-Title": "HomeMusic"}
     return AsyncOpenAI(base_url=s.llm_base_url, api_key=s.llm_api_key or "none", timeout=s.llm_timeout_s,

@@ -2,17 +2,43 @@
 
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import PlayEventsOut, WaveNextIn, WaveOut, WaveStartIn, WaveTrackOut
+from app.api.schemas import PlayEventsOut, WaveNextIn, WaveOut, WaveScriptsOut, WaveStartIn, WaveTrackOut
 from app.auth import current_user
 from app.db import get_session
 from app.library.owned import annotate_tracks
 from app.mixes import wave
-from app.models import User
+from app.models import Track, User
 
 router = APIRouter(prefix="/api/wave", tags=["wave"])
+
+_scripts_cache: tuple[float, dict[str, int]] | None = None
+SCRIPTS_TTL_S = 120.0
+
+
+@router.get("/scripts", response_model=WaveScriptsOut)
+async def scripts(s: AsyncSession = Depends(get_session, scope="function")):
+    """Сколько песен библиотеки в каждом алфавите: режимы «Кириллица»/«Латиница»/«Японский» показывают это числом,
+    чтобы было видно, что за ними стоит, а не «непонятно как подобранная» музыка."""
+    global _scripts_cache
+    now = time.monotonic()
+    if _scripts_cache and now - _scripts_cache[0] < SCRIPTS_TTL_S:
+        counts, total = _scripts_cache[1], sum(_scripts_cache[1].values())
+        return WaveScriptsOut(counts=counts, total=total)
+    from app.matching.normalize import script_of
+
+    rows = (await s.execute(select(Track.title, Track.artist).where(Track.nd_song_id.is_not(None)))).all()
+    counts: dict[str, int] = {"latin": 0, "ru": 0, "ja": 0, "": 0}
+    for title, artist in rows:
+        key = script_of(title, artist) or ""
+        counts[key] = counts.get(key, 0) + 1
+    _scripts_cache = (now, counts)
+    return WaveScriptsOut(counts=counts, total=len(rows))
 
 
 async def track_outs(s: AsyncSession, cands: list, user_id: int) -> list[WaveTrackOut]:
@@ -46,10 +72,13 @@ async def start(body: WaveStartIn | None = None, user: User = Depends(current_us
                 s: AsyncSession = Depends(get_session, scope="function")):
     """A new wave: the user's own, or from a track / an artist. The first 5 tracks (the seed first)."""
     body = body or WaveStartIn()
+    request = body.model_dump(mode="json", exclude_none=True)
+    if not body.only_library:  # the analytics' body stays what it was before the flag existed
+        request.pop("only_library", None)
     try:
         b = await wave.start(user, body.seed.model_dump(exclude_none=True) if body.seed else None, body.mode,
                              lang=body.lang, origin=body.origin, client=body.client, restart_of=body.restart_of,
-                             request=body.model_dump(mode="json", exclude_none=True))
+                             request=request, only_library=body.only_library)
     except wave.WaveError as e:
         raise HTTPException(e.status, str(e)) from e
     return await wave_out(s, b, user.id)

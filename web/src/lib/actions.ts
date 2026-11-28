@@ -1,10 +1,16 @@
 import { api } from '../api/client';
 import type { DownloadBatchOut, DownloadIn } from '../api/types';
 import { tracksWord } from './format';
+import { isOffline } from './netmode';
 import { attempt, toast } from './ui';
 
 /** POST /api/downloads with a Russian summary toast. Returns undefined on error (already toasted). */
 export async function startDownload(body: DownloadIn): Promise<DownloadBatchOut | undefined> {
+  if (isOffline()) {
+    // Офлайн = ноль сетевых запросов (lib/netmode.ts). Молча «ничего не произошло» — худший вариант.
+    toast('Офлайн-режим: скачивание выключено. Включите онлайн в «Ещё»', 'info', { label: 'Ещё', to: '/more' });
+    return undefined;
+  }
   const r = await attempt(() => api.download(body));
   if (!r) return undefined;
   if (r.queued > 0) {

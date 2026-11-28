@@ -134,6 +134,21 @@ def test_protocol() -> None:
     assert isinstance(YtdlpProvider(YtdlpCfg()), Provider)
 
 
+def test_youtube_client_follows_the_token_provider(monkeypatch) -> None:
+    """Playback broke once by forcing `mweb` everywhere: without a PO-token provider that client has no formats at
+    all, so every video failed to open. `mweb` is for machines that do have the provider; a desktop install gets
+    yt-dlp's own choice, and `YTDLP_PLAYER_CLIENTS` pins a list when someone wants one."""
+    monkeypatch.delenv("YTDLP_PLAYER_CLIENTS", raising=False)
+    monkeypatch.delenv("YTDLP_POT_BASE_URL", raising=False)
+    assert "youtube" not in YtdlpProvider(YtdlpCfg())._base_opts()["extractor_args"]
+
+    monkeypatch.setenv("YTDLP_POT_BASE_URL", "http://youtube-pot:4416")
+    assert YtdlpProvider(YtdlpCfg())._base_opts()["extractor_args"]["youtube"] == {"player_client": ["mweb"]}
+
+    monkeypatch.setenv("YTDLP_PLAYER_CLIENTS", "tv, web")
+    assert YtdlpProvider(YtdlpCfg())._base_opts()["extractor_args"]["youtube"] == {"player_client": ["tv", "web"]}
+
+
 def _link(text: str, page_type: str) -> dict:
     return {"text": text, "navigationEndpoint": {"browseEndpoint": {
         "browseId": "x", "browseEndpointContextSupportedConfigs": {

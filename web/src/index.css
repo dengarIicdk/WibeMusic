@@ -10,11 +10,19 @@
   --color-dim: #6e6e6e;
   --color-accent: #2dd4bf;
   --color-accent-strong: #14b8a6;
+  --color-success: #4ade80;
   --color-danger: #f26b63;
   --color-warn: #f2b84b;
   --color-info: #5aa9f0;
   --color-hover: #2a2a2a; /* hover / pressed surface of buttons and chips */
   --color-on-accent: #000000; /* text on accent backgrounds */
+  --track: #3a3a3a; /* slider's unfilled track */
+  --skeleton-a: #1b1b1b; /* shimmer base of skeletons */
+  --skeleton-b: #262626;
+  /* elevation of floating surfaces (mini player, sheets, dialogs, covers) */
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 0.25);
+  --shadow-float: 0 8px 30px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 2px 10px rgb(0 0 0 / 0.4);
   /* taste facets and chart series (admin insights): apart from each other and from the background */
   --color-facet-1: #5ab8ff;
   --color-facet-2: #ffa94d;
@@ -38,6 +46,32 @@
   --tabbar-h: 0px; /* inside the Android app: no PWA tab bar */
   /* the app's own background (sent by the app as --hm-bg): no seam at its status bar and players */
   --color-bg: var(--hm-bg, #000000);
+}
+/* The standalone light theme (the switch in «Ещё», lib/theme.ts). Inside the app the theme is the app's
+   own (.hm-light above), so the choice below never runs there. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-bg: #f4f6f4;
+  --color-surface: #ffffff;
+  --color-raised: #e9edea;
+  --color-line: #d8ded9;
+  --color-fg: #171c19;
+  --color-muted: #56605a;
+  --color-dim: #78827b;
+  --color-accent: #0d9488;
+  --color-accent-strong: #0f766e;
+  --color-success: #15803d;
+  --color-danger: #b3261e;
+  --color-warn: #8a5a00;
+  --color-info: #1d63b8;
+  --color-hover: #dde3df;
+  --color-on-accent: #ffffff;
+  --track: #c3cac5;
+  --skeleton-a: #e6ebe7;
+  --skeleton-b: #d7ded9;
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 0.08);
+  --shadow-float: 0 8px 30px rgb(0 0 0 / 0.14);
+  --shadow-pop: 0 2px 10px rgb(0 0 0 / 0.12);
 }
 /* Inside the app in its light theme (the app sets .hm-light): the app's light colors, green as its accent. */
 :root.hm-embedded.hm-light {
@@ -70,6 +104,7 @@
   html {
     color-scheme: dark;
     scrollbar-gutter: stable; /* Keep page alignment when routes gain or lose vertical overflow. */
+    overflow-x: clip; /* a stray wide element must never turn into horizontal panning */
     font-family: var(--font-sans);
     background: var(--color-bg);
     -webkit-text-size-adjust: 100%;
@@ -122,7 +157,7 @@
   .hm-range::-webkit-slider-runnable-track {
     height: 4px;
     border-radius: 2px;
-    background: linear-gradient(to right, var(--color-fg) var(--p, 0%), var(--track, #4a4a4a) var(--p, 0%));
+    background: linear-gradient(to right, var(--color-fg) var(--p, 0%), var(--track) var(--p, 0%));
   }
   .hm-range::-webkit-slider-thumb {
     appearance: none;
@@ -135,7 +170,7 @@
   .hm-range::-moz-range-track {
     height: 4px;
     border-radius: 2px;
-    background: var(--track, #4a4a4a);
+    background: var(--track);
   }
   .hm-range::-moz-range-progress {
     height: 4px;
@@ -190,6 +225,58 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+  /* CSS tooltip for icon-only buttons on desktop (no libraries; the label is also in aria-label/title).
+     Anchor positioning (Chromium 125+, the desktop shell included): fixed positioning, so the tooltip
+     never widens the page. Without support there is simply no tooltip — the native title remains. */
+  @media (hover: hover) and (pointer: fine) {
+    [data-tip] {
+      anchor-name: --hm-tip;
+    }
+    [data-tip]::after {
+      content: attr(data-tip);
+      position: fixed;
+      /* no anchor name: a pseudo-element's default anchor is its own button, so each tooltip sticks to it */
+      top: anchor(top);
+      left: anchor(center);
+      translate: -50% calc(-100% - 6px);
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--color-raised);
+      border: 1px solid var(--color-line);
+      color: var(--color-fg);
+      font-size: 12px;
+      line-height: 1.3;
+      white-space: nowrap;
+      box-shadow: var(--shadow-pop);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.12s ease 0.35s;
+      z-index: 80;
+      /* near the right/left edge the tooltip flips so it never leaves the viewport */
+      position-try-fallback: --hm-tip-r, --hm-tip-l;
+    }
+    @position-try --hm-tip-r {
+      left: anchor(right);
+      translate: calc(-100% - 4px) calc(-100% - 6px);
+    }
+    @position-try --hm-tip-l {
+      left: anchor(left);
+      translate: 4px calc(-100% - 6px);
+    }
+    [data-tip]:hover::after,
+    [data-tip]:focus-visible::after {
+      opacity: 1;
+    }
+  }
+  /* a phone in landscape: the screen is low, the player and heroes are compact */
+  @media (max-width: 767px) and (orientation: landscape) {
+    .hm-tall {
+      height: 200px !important;
+    }
+    .player-cover {
+      max-width: 9rem;
+    }
+  }
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom);
   }
@@ -231,14 +318,387 @@
   }
 }
 .skeleton {
-  background: linear-gradient(90deg, var(--skeleton-a, #1b1b1b) 0, var(--skeleton-b, #262626) 40%, var(--skeleton-a, #1b1b1b) 80%);
+  background: linear-gradient(90deg, var(--skeleton-a) 0, var(--skeleton-b) 40%, var(--skeleton-a) 80%);
   background-size: 400px 100%;
   animation: hm-shimmer 1.2s infinite linear;
 }
 
+@keyframes hm-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.anim-fade {
+  animation: hm-fade 0.16s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-up,
+  .anim-fade,
   .skeleton {
     animation: none;
   }
+}
+
+/* «Винил вайба» (`components/Vinyl.tsx`): пластинка вместо квадратной обложки. Вращается только ротор —
+   одна CSS-анимация на `transform`, поэтому её считает композитор, а не процессор. Обложка-лейбл стоит
+   на месте: так название и картинка остаются читаемыми, а метка на кромке показывает, что пластинка живая. */
+.vinyl {
+  position: relative;
+  display: block;
+  border-radius: 50%;
+  isolation: isolate;
+}
+.vinyl::before {
+  /* аура вайба: дышит, пока играет, и гаснет на паузе */
+  content: '';
+  position: absolute;
+  inset: -12%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--color-accent) 30%, transparent), transparent 74%);
+  filter: blur(12px);
+  opacity: 0.45;
+  transform: scale(0.96);
+  transition:
+    opacity 0.6s ease,
+    transform 0.6s ease;
+}
+.vinyl-playing::before {
+  opacity: 0.85;
+  animation: hm-aura 4.2s ease-in-out infinite;
+}
+.vinyl-rotor {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(circle at 50% 50%, #161616 0 1px, #0b0b0b 1px 3px),
+    radial-gradient(circle at 50% 50%, #121212 0 26%, #050505 80%);
+  box-shadow:
+    inset 0 0 0 1px #242424,
+    0 16px 34px -16px rgba(0, 0, 0, 0.85);
+}
+.vinyl-grooves {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, transparent 0 2px, rgba(255, 255, 255, 0.05) 2px 3px);
+  -webkit-mask-image: radial-gradient(closest-side, transparent 64%, #000 68%, #000 97%, transparent 100%);
+  mask-image: radial-gradient(closest-side, transparent 64%, #000 68%, #000 97%, transparent 100%);
+}
+.vinyl-sheen {
+  /* свет неподвижен: блик не вращается вместе с диском, поэтому вращение читается как вращение */
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0.55;
+  background: conic-gradient(
+    from 210deg,
+    transparent 0 8%,
+    rgba(255, 255, 255, 0.14) 13%,
+    transparent 20% 58%,
+    rgba(255, 255, 255, 0.09) 64%,
+    transparent 71% 100%
+  );
+}
+.vinyl-tick {
+  position: absolute;
+  left: 50%;
+  top: 5%;
+  width: 5%;
+  height: 5%;
+  margin-left: -2.5%;
+  border-radius: 50%;
+  background: var(--color-accent);
+  opacity: 0.45;
+}
+.vinyl-label {
+  position: absolute;
+  inset: 16%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #0b0b0b;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 0 22px -6px rgba(0, 0, 0, 0.9) inset;
+}
+.vinyl-label img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vinyl-note {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: var(--color-accent);
+  background: radial-gradient(circle at 30% 25%, #12201f, #0b0b0b 70%);
+}
+.vinyl-spindle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7%;
+  height: 7%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #0b0b0b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.vinyl-playing .vinyl-rotor,
+.vinyl-playing .vinyl-grooves,
+.vinyl-playing .vinyl-sheen,
+.vinyl-playing .vinyl-tick {
+  animation: hm-vinyl 3.2s linear infinite;
+}
+/* Тонарм: опускается на пластинку, когда играет, и приподнимается на паузе (большой плеер). */
+.vinyl-arm {
+  position: absolute;
+  right: -6%;
+  top: -8%;
+  width: 46%;
+  height: 46%;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+}
+.vinyl-tonearm {
+  transform-box: view-box;
+  transform-origin: 88px 12px;
+  transform: rotate(6deg);
+  transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.vinyl-paused .vinyl-tonearm {
+  transform: rotate(-14deg);
+}
+@keyframes hm-vinyl {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes hm-aura {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.02);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='on']) .vinyl-playing::before,
+  html:not([data-motion='on']) .vinyl-playing .vinyl-rotor,
+  html:not([data-motion='on']) .vinyl-playing .vinyl-grooves,
+  html:not([data-motion='on']) .vinyl-playing .vinyl-sheen,
+  html:not([data-motion='on']) .vinyl-playing .vinyl-tick {
+    animation: none;
+  }
+  html:not([data-motion='on']) .vinyl-tonearm {
+    transition: none;
+  }
+}
+
+/* «Мой Вайб»: герой-картинка и плитки настроений. Арт настроений — только CSS-градиенты (см.
+   components/MoodTiles.tsx): ноль файлов, ноль запросов, ноль зависимостей; цвета приходят из `--m-a/--m-b`. */
+.vibe-hero {
+  min-height: 232px;
+  background: #0b0b0b;
+}
+.vibe-hero-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+}
+.vibe-hero-scrim {
+  position: absolute;
+  inset: 0;
+  /* затемнение только под текстом и у нижней кромки: картинка должна читаться, иначе герой — чёрный прямоугольник */
+  background:
+    radial-gradient(130% 95% at 50% 8%, rgba(11, 11, 11, 0) 26%, rgba(11, 11, 11, 0.55) 74%, rgba(11, 11, 11, 0.86)),
+    linear-gradient(to top, rgba(11, 11, 11, 0.92), rgba(11, 11, 11, 0) 58%);
+}
+.mood-tile {
+  background: #0b0b0b;
+}
+.mood-art {
+  display: block;
+  background:
+    radial-gradient(120% 100% at 18% 8%, color-mix(in srgb, var(--m-a) 44%, transparent), transparent 62%),
+    radial-gradient(120% 110% at 92% 96%, color-mix(in srgb, var(--m-b) 46%, transparent), transparent 64%),
+    linear-gradient(160deg, #121218, #07070a 72%);
+}
+.mood-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.75;
+}
+.mood-art[data-art='rain']::after {
+  background-image: repeating-linear-gradient(
+    100deg,
+    transparent 0 7px,
+    color-mix(in srgb, var(--m-a) 50%, transparent) 7px 8px
+  );
+  -webkit-mask-image: linear-gradient(to bottom, transparent 4%, #000 46%);
+  mask-image: linear-gradient(to bottom, transparent 4%, #000 46%);
+}
+.mood-art[data-art='night']::after {
+  background-image: linear-gradient(
+    72deg,
+    transparent 32%,
+    color-mix(in srgb, var(--m-a) 85%, transparent) 34%,
+    transparent 38%,
+    transparent 56%,
+    color-mix(in srgb, var(--m-b) 85%, transparent) 59%,
+    transparent 63%
+  );
+  filter: blur(0.6px);
+}
+.mood-art[data-art='focus']::after {
+  background-image: repeating-radial-gradient(
+    circle at 22% 84%,
+    transparent 0 11px,
+    color-mix(in srgb, var(--m-a) 55%, transparent) 11px 12px
+  );
+}
+.mood-art[data-art='morning']::after {
+  background-image:
+    radial-gradient(58% 44% at 76% 20%, color-mix(in srgb, var(--m-a) 90%, transparent), transparent 72%),
+    repeating-linear-gradient(0deg, transparent 0 17px, rgba(255, 255, 255, 0.055) 17px 18px);
+}
+.mood-art[data-art='sport']::after {
+  background-image: repeating-linear-gradient(
+    48deg,
+    transparent 0 20px,
+    color-mix(in srgb, var(--m-a) 78%, transparent) 20px 22px,
+    transparent 22px 42px,
+    color-mix(in srgb, var(--m-b) 62%, transparent) 42px 43px
+  );
+}
+.mood-art[data-art='road']::after {
+  background-image: conic-gradient(
+    from 180deg at 50% 104%,
+    transparent 0 41%,
+    color-mix(in srgb, var(--m-a) 60%, transparent) 43%,
+    transparent 46% 53%,
+    color-mix(in srgb, var(--m-b) 55%, transparent) 56%,
+    transparent 59%
+  );
+}
+
+/* --- «Дорога вайба»: сцена в шапке «Моего Вайба» (VibeDrive) ------------------------------------------------
+   Всё на трансформациях: пока волна играет, машина едет, разметка бежит под колёсами, небо проходит сутки.
+   Пауза — animation-play-state, а не перезапуск: картинка замирает там, где была. */
+
+.vibe-drive { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.vibe-drive > * { will-change: transform; }
+/* Сцена живая всегда: без волны она просто едет медленнее (дорога и машина не зависят от того, есть ли песни),
+   а когда волна играет — скорость как на трассе. */
+.vibe-drive[data-playing='0'] .vibe-car { animation-duration: 34s, 2.4s; }
+.vibe-drive[data-playing='0'] .vibe-road { animation-duration: 2.6s; }
+.vibe-drive[data-playing='0'] .vibe-dash { animation-duration: 1.9s; }
+.vibe-drive[data-playing='0'] .vibe-sky { animation-duration: 72s; }
+.vibe-drive[data-playing='0'] .vibe-wheel { animation-duration: 1s; }
+
+/* Небо: тёплый рассвет → фиолетовый вечер → глубокая ночь → рассвет (48 с на полный круг) */
+.vibe-sky {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, #ffb066 0%, #ff6f9c 32%, #7b3bff 62%, #0b0d16 100%);
+  mix-blend-mode: soft-light; opacity: .55;
+  animation: hm-daynight 48s linear infinite;
+}
+@keyframes hm-daynight {
+  0%   { background: linear-gradient(180deg, #ffc27a 0%, #ff8f6b 34%, #b456ff 66%, #131322 100%); opacity: .34; }
+  30%  { background: linear-gradient(180deg, #ff9a5c 0%, #ff5f8f 34%, #8a3cff 66%, #0a0b14 100%); opacity: .46; }
+  62%  { background: linear-gradient(180deg, #1b2350 0%, #2b1a5e 34%, #150c33 66%, #05060c 100%); opacity: .62; }
+  84%  { background: linear-gradient(180deg, #4a3a8f 0%, #8b3f7a 34%, #2a1440 66%, #07070f 100%); opacity: .5; }
+  100% { background: linear-gradient(180deg, #ffc27a 0%, #ff8f6b 34%, #b456ff 66%, #131322 100%); opacity: .34; }
+}
+
+/* Дорога: перспективная сетка разметки, бегущая навстречу (только низ кадра, с растушёвкой) */
+.vibe-road {
+  position: absolute; left: 50%; bottom: -14%; width: 190%; height: 52%;
+  transform: translateX(-50%) perspective(240px) rotateX(64deg);
+  transform-origin: 50% 100%;
+  background-image:
+    repeating-linear-gradient(90deg, rgba(140, 245, 255, .55) 0 2px, transparent 2px 44px),
+    repeating-linear-gradient(0deg, rgba(140, 245, 255, .30) 0 2px, transparent 2px 40px);
+  mask-image: linear-gradient(to top, #000 0 18%, transparent 82%);
+  -webkit-mask-image: linear-gradient(to top, #000 0 18%, transparent 82%);
+  opacity: .5; mix-blend-mode: screen;
+  animation: hm-road 1.5s linear infinite;
+}
+@keyframes hm-road { to { background-position: 0 0, 0 40px; } }
+
+/* Разметка ближнего плана: пунктиры уходят под колёса, стартуя от точки схода */
+.vibe-dash {
+  position: absolute; left: 50%; bottom: 4%; width: 3px; height: 14px; margin-left: -1.5px;
+  border-radius: 2px; background: linear-gradient(180deg, rgba(160, 250, 255, .0), rgba(160, 250, 255, .85));
+  animation: hm-dash 1.05s linear infinite; opacity: 0;
+}
+.vibe-dash:nth-of-type(1) { margin-left: -128px; }
+.vibe-dash:nth-of-type(2) { margin-left: -76px; }
+.vibe-dash:nth-of-type(3) { margin-left: -26px; }
+.vibe-dash:nth-of-type(4) { margin-left: 26px; }
+.vibe-dash:nth-of-type(5) { margin-left: 76px; }
+.vibe-dash:nth-of-type(6) { margin-left: 128px; }
+@keyframes hm-dash {
+  0%   { transform: translate3d(0, 0, 0) scale(.35); opacity: 0; }
+  18%  { opacity: .95; }
+  100% { transform: translate3d(0, 150px, 0) scale(1.9); opacity: 0; }
+}
+
+/* Машина: едет слева направо по нижней трети, чуть покачиваясь; колёса крутятся */
+.vibe-car {
+  position: absolute; bottom: 3%; left: 0; width: clamp(84px, 20%, 142px); height: auto;
+  opacity: .96; /* силуэт, а не наклейка: тёмный корпус по фото читается спокойнее */
+  filter: drop-shadow(0 5px 9px rgba(0, 0, 0, .65)) drop-shadow(0 0 10px rgba(120, 235, 255, .28));
+  animation: hm-car 19s linear infinite, hm-bob 1.6s ease-in-out infinite;
+}
+@keyframes hm-car {
+  0%   { transform: translate3d(-40%, 0, 0); }
+  100% { transform: translate3d(calc(100vw + 40%), 0, 0); }
+}
+@keyframes hm-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -1.5px; } }
+.vibe-wheel { transform-box: fill-box; transform-origin: center; animation: hm-spin .55s linear infinite; }
+.vibe-wheel-rear { animation-delay: -.18s; }
+@keyframes hm-spin { to { transform: rotate(360deg); } }
+
+/* Меньше движения — по настройке системы: сцена остаётся картинкой */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='on']) .vibe-sky,
+  html:not([data-motion='on']) .vibe-road,
+  html:not([data-motion='on']) .vibe-dash,
+  html:not([data-motion='on']) .vibe-car,
+  html:not([data-motion='on']) .vibe-wheel { animation: none !important; }
+  html:not([data-motion='on']) .vibe-dash { opacity: .35; }
+  html:not([data-motion='on']) .vibe-car { transform: translate3d(38%, 0, 0); }
+}
+
+/* Система просит меньше анимации, но в «Ещё» включён переключатель «Анимации»: у сцены и винила
+   остаётся движение, всё остальное (появление экранов, скелетоны) по-прежнему замирает. */
+
+/* Мини-эквалайзер на активной плашке режима: сразу видно, какой вайб играет */
+.vibe-eq {
+  height: 10px;
+  animation: vibe-eq 0.9s ease-in-out infinite alternate;
+}
+.vibe-eq:nth-child(2) { animation-duration: 1.15s; }
+.vibe-eq:nth-child(3) { animation-duration: 0.75s; }
+@keyframes vibe-eq {
+  from { height: 3px; opacity: 0.65; }
+  to { height: 12px; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion='on']) .vibe-eq { animation: none; height: 8px; }
 }

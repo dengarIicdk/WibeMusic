@@ -11,6 +11,11 @@ export const EMBEDDED =
  * actions of the standalone service check this flag; routes of it are not opened inside the app (`App.tsx`). */
 export const STANDALONE = !EMBEDDED;
 
+/** The desktop shell (Electron, `desktop/shell`): a native window over the Hub — «открыть в браузере»-style hints
+ * (install the PWA, the Android APK row) make no sense there. The shell adds `?shell=1` and a user-agent mark. */
+export const SHELL =
+  new URLSearchParams(window.location.search).has('shell') || navigator.userAgent.includes('WibeMusicShell/');
+
 if (EMBEDDED) document.documentElement.classList.add('hm-embedded');
 
 /** The app's theme (light/dark and its background color). The app sends it on every page load and theme change

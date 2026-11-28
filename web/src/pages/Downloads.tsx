@@ -4,7 +4,7 @@ import type { DownloadItemOut } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Button, Cover, Empty, ErrorState, IconButton, PageHeader, ProgressBar, Segmented, SkeletonRows, StatusChip, cx } from '../components/ui';
 import { useHubConnected, useHubEvent } from '../lib/events';
-import { DOWNLOAD_ACTIVE, fmtWhen, providerLabel, warningText } from '../lib/format';
+import { DOWNLOAD_ACTIVE, fmtWhen, plural, providerLabel, warningText } from '../lib/format';
 import { useAsync, useInterval } from '../lib/hooks';
 import { canPlay, playList } from '../lib/player';
 import { Link } from '../lib/router';
@@ -18,6 +18,7 @@ export function DownloadsPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [clearing, setClearing] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [bulk, setBulk] = useState(false);
 
   // Live updates: upsert the item; unknown items (new batches) are prepended.
   useHubEvent('download', (d) => {
@@ -43,6 +44,7 @@ export function DownloadsPage() {
     () => ({
       active: items.filter((x) => DOWNLOAD_ACTIVE.includes(x.status)).length,
       problems: items.filter((x) => x.status === 'failed' || x.status === 'needs_review').length,
+      missing: items.filter((x) => x.status === 'needs_review').length,
       finished: items.filter((x) => x.status === 'done' || x.status === 'cancelled').length,
     }),
     [items],
@@ -58,6 +60,28 @@ export function DownloadsPage() {
     if (r) {
       toast(r.removed ? `Убрано из списка: ${r.removed}` : 'Нечего очищать', 'success');
       res.setData((prev) => prev?.filter((x) => x.status !== 'done' && x.status !== 'cancelled'));
+    }
+  };
+
+  const drop = async (item: DownloadItemOut) => {
+    setBusyId(item.id);
+    const r = await attempt(() => api.dismissDownload(item.id));
+    setBusyId(null);
+    if (r) {
+      toast('Убрано из загрузок', 'success');
+      res.setData((prev) => prev?.filter((x) => x.id !== item.id));
+    }
+  };
+
+  const dropAllMissing = async () => {
+    const ids = items.filter((x) => x.status === 'needs_review').map((x) => x.id);
+    if (!ids.length) return;
+    setBulk(true);
+    const r = await attempt(() => api.dismissDownloads(ids));
+    setBulk(false);
+    if (r) {
+      toast(`Убрано ненайденных: ${r.removed}`, 'success');
+      res.setData((prev) => prev?.filter((x) => !ids.includes(x.id)));
     }
   };
 
@@ -109,6 +133,27 @@ export function DownloadsPage() {
         />
       </div>
 
+      {filter === 'problems' && counts.missing > 0 && (
+        <div className="mx-4 mb-3 rounded-xl bg-surface p-3">
+          <div className="flex items-start gap-2">
+            <Icon name="alert" size={16} className="mt-0.5 shrink-0 text-warn" />
+            <div className="min-w-0 flex-1 text-xs leading-relaxed text-muted">
+              <span className="text-fg">
+                {counts.missing} {plural(counts.missing, ['песня не нашлась', 'песни не нашлись', 'песен не нашлись'])}
+              </span>{' '}
+              ни в одном источнике. Обычно это
+              редкие/локальные релизы: источникам они неизвестны. Можно открыть песню и вставить свою ссылку или
+              убрать её из списка — «Повторить» на таких даёт тот же результат.
+              <div className="mt-2">
+                <Button small variant="ghost" icon="x" busy={bulk} onClick={dropAllMissing}>
+                  Убрать {counts.missing === 1 ? 'ненайденную' : `все ${counts.missing} ненайденные`}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {res.loading ? (
         <SkeletonRows />
       ) : res.error ? (
@@ -130,6 +175,7 @@ export function DownloadsPage() {
               busy={busyId === item.id}
               onRetry={() => act(item, 'retry')}
               onCancel={() => act(item, 'cancel')}
+              onDrop={() => drop(item)}
               onPlay={canPlay() && item.status === 'done' && item.nd_song_id ? () => playList(shown.filter((x) => x.status === 'done'), (x) => x.nd_song_id, item) : undefined}
             />
           ))}
@@ -144,12 +190,14 @@ function DownloadRow({
   busy,
   onRetry,
   onCancel,
+  onDrop,
   onPlay,
 }: {
   item: DownloadItemOut;
   busy: boolean;
   onRetry: () => void;
   onCancel: () => void;
+  onDrop: () => void;
   /** Done and scanned by Navidrome: plays it (and the finished ones around it) in the app's player. */
   onPlay?: () => void;
 }) {
@@ -187,7 +235,10 @@ function DownloadRow({
         {active ? (
           <IconButton icon="x" label="Отменить" busy={busy} onClick={onCancel} className="text-muted" />
         ) : problem || item.status === 'cancelled' ? (
-          <IconButton icon="refresh" label="Повторить" busy={busy} onClick={onRetry} className="text-muted" />
+          <>
+            <IconButton icon="refresh" label="Повторить" busy={busy} onClick={onRetry} className="text-muted" />
+            <IconButton icon="x" label="Убрать из загрузок" busy={busy} onClick={onDrop} className="text-dim" />
+          </>
         ) : onPlay ? (
           <IconButton icon="play" label={`Слушать «${item.title}»`} onClick={onPlay} className="!text-accent" />
         ) : item.status === 'done' ? (

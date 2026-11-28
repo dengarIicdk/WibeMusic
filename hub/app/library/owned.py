@@ -144,6 +144,39 @@ def _album_key(artist: str, title: str) -> str:
     return f"{normalize_artist(artist).text}|{normalize_title(title).text}"
 
 
+async def _library_album_counts(s: AsyncSession, albums: list[CatalogAlbum]) -> dict[str, int]:
+    """Tracks per library album (artist+title), for the albums of a search — not for the whole library.
+
+    Deezer albums are counted by their id; the rest (hitmoz catalog, own uploads) by a normalized artist+title key.
+    Only albums whose artist is one of the searched ones are read; `_album_key` normalizes in Python, so a library
+    spelling with another case would otherwise need a full scan of every album — that scan is kept as a fallback
+    for the rare case where the bounded query matched nothing at all."""
+    counts: dict[str, int] = {}
+
+    async def group_by_key(*where: object) -> dict[str, int]:
+        rows = (
+            await s.execute(
+                select(Album.album_artist, Album.title, func.count(Track.id))
+                .join(Track, Track.album_id == Album.id)
+                .where(*where)
+                .group_by(Album.id)
+            )
+        ).all()
+        out: dict[str, int] = {}
+        for artist, title, n in rows:
+            k = _album_key(artist or "", title)
+            out[k] = max(out.get(k, 0), n)
+        return out
+
+    artists = {a.artist for a in albums if a.artist}
+    if artists:
+        folded = [a.casefold() for a in artists]
+        counts = await group_by_key(
+            or_(Album.album_artist.in_(artists), func.lower(Album.album_artist).in_(folded))
+        )
+    return counts or await group_by_key()
+
+
 async def annotate_albums(
     s: AsyncSession, albums: Iterable[CatalogAlbum], user_id: int | None = None
 ) -> list[AlbumOut]:
@@ -162,17 +195,7 @@ async def annotate_albums(
         ).all()
     )
     # albums without a Deezer id (hitmoz catalog, own uploads): match by normalized artist + title
-    lib_albums = (
-        await s.execute(
-            select(Album.album_artist, Album.title, func.count(Track.id))
-            .join(Track, Track.album_id == Album.id)
-            .group_by(Album.id)
-        )
-    ).all()
-    counts_key: dict[str, int] = {}
-    for artist, title, n in lib_albums:
-        k = _album_key(artist, title)
-        counts_key[k] = max(counts_key.get(k, 0), n)
+    counts_key = await _library_album_counts(s, albums)
 
     out: list[AlbumOut] = []
     for a in albums:

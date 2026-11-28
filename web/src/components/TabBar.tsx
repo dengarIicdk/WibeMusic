@@ -1,6 +1,7 @@
 import { EMBEDDED } from '../lib/embedded';
 import { Link } from '../lib/router';
 import { useActiveDownloads } from '../lib/notify';
+import { useNetMode } from '../lib/netmode';
 import { Icon, type IconName } from './Icon';
 import { cx } from './ui';
 
@@ -23,13 +24,17 @@ const shownTab = (t: Tab | null): Tab | null => (t === 'home' || t === 'download
 /** Wide screens: a left column with the same sections (the tab bar is hidden there). */
 export function Sidebar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const activeDownloads = useActiveDownloads();
+  const [net] = useNetMode();
   if (EMBEDDED) return null;
   const active = shownTab(routeTab);
 
   const moreOn = active === 'more';
   return (
-    <nav className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-line bg-[#0b0b0b] px-3 py-5 md:flex" aria-label="Разделы">
-      <div className="mb-6 px-3 text-lg font-bold tracking-tight text-accent">WibeMusic</div>
+    <nav className="fixed inset-y-0 left-0 z-30 hidden w-56 flex-col border-r border-line bg-bg px-3 py-5 md:flex" aria-label="Разделы">
+      <div className="mb-6 flex items-center gap-2 px-3">
+        <span className="text-lg font-bold tracking-tight text-accent">WibeMusic</span>
+        {net === 'offline' && <span className="rounded-full bg-raised px-2 py-0.5 text-[11px] text-muted">офлайн</span>}
+      </div>
       <ul className="flex flex-col gap-1">
         {TABS.map((t) => {
           const on = active === t.id;
@@ -38,8 +43,9 @@ export function Sidebar({ active: routeTab, last }: { active: Tab | null; last: 
               <Link
                 to={on ? t.to : (last[t.id] ?? t.to)}
                 aria-current={on ? 'page' : undefined}
-                className={cx('flex items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] transition-colors', on ? 'bg-raised text-fg font-semibold' : 'text-muted hover:bg-hover hover:text-fg')}
+                className={cx('relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-[15px] transition-colors', on ? 'bg-raised text-fg font-semibold' : 'text-muted hover:bg-hover hover:text-fg')}
               >
+                <span className={cx('absolute -left-3 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-accent transition-opacity', on ? 'opacity-100' : 'opacity-0')} aria-hidden="true" />
                 <Icon name={t.icon} size={22} stroke={on ? 2.4 : 2} />
                 <span>{t.label}</span>
               </Link>
@@ -68,12 +74,13 @@ export function Sidebar({ active: routeTab, last }: { active: Tab | null; last: 
 
 export function TabBar({ active: routeTab, last }: { active: Tab | null; last: Partial<Record<Tab, string>> }) {
   const activeDownloads = useActiveDownloads();
+  const [net] = useNetMode();
   if (EMBEDDED) return null; // the Android app shows its own navigation
   const active = shownTab(routeTab);
   const moreOn = active === 'more';
 
   return (
-    <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[#0b0b0b]/95 backdrop-blur md:hidden" aria-label="Разделы">
+    <nav className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/95 backdrop-blur md:hidden" aria-label="Разделы">
       <ul className="mx-auto flex max-w-2xl items-center">
         <li className="flex w-16 shrink-0 justify-center">
           <Link
@@ -84,11 +91,13 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
           >
             <span className={cx('relative flex h-11 w-11 items-center justify-center rounded-full border transition-colors', moreOn ? 'border-accent bg-accent text-on-accent' : 'border-line bg-raised text-muted')}>
               <Icon name="user" size={20} stroke={2.2} />
-              {activeDownloads > 0 && (
+              {activeDownloads > 0 ? (
                 <span className="absolute -right-1.5 -top-1 min-w-4 rounded-full bg-accent px-1 text-center text-[10px] font-bold leading-4 text-on-accent">
                   {activeDownloads > 99 ? '99+' : activeDownloads}
                 </span>
-              )}
+              ) : net === 'offline' ? (
+                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-muted" aria-hidden="true" />
+              ) : null}
             </span>
           </Link>
         </li>
@@ -101,7 +110,13 @@ export function TabBar({ active: routeTab, last }: { active: Tab | null; last: P
                 aria-current={on ? 'page' : undefined}
                 className={cx('flex h-16 flex-col items-center justify-center gap-1 text-[11px] transition-colors', on ? 'text-fg' : 'text-dim hover:text-muted')}
               >
-                <Icon name={t.icon} size={24} stroke={on ? 2.4 : 2} />
+                <span className="relative">
+                  <Icon name={t.icon} size={24} stroke={on ? 2.4 : 2} />
+                  <span
+                    className={cx('absolute -bottom-1.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-accent transition-opacity', on ? 'opacity-100' : 'opacity-0')}
+                    aria-hidden="true"
+                  />
+                </span>
                 <span className={on ? 'font-semibold' : ''}>{t.label}</span>
               </Link>
             </li>

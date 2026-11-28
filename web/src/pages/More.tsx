@@ -1,15 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { SoulseekStatusOut } from '../api/types';
-import { STANDALONE } from '../lib/embedded';
+import { STANDALONE, SHELL } from '../lib/embedded';
 import { useSession } from '../lib/session';
 import { Icon, type IconName } from '../components/Icon';
 import { PageHeader, Spinner, cx } from '../components/ui';
+import { semanticSearchSupported } from '../lib/capabilities';
 import { useAsync } from '../lib/hooks';
+import { setMotionPref, useMotionPref } from '../lib/motion';
+import { useNetMode } from '../lib/netmode';
 import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '../lib/notify';
 import { Link } from '../lib/router';
 import { setSmartEnabled, useSmartEnabled } from '../lib/smartShuffle';
 import { attempt, confirmDialog, toast } from '../lib/ui';
+import { cycleTheme, themeLabel, useThemeChoice } from '../lib/theme';
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -28,6 +32,15 @@ export function MorePage() {
   const [perm, setPerm] = useState<NotifyPermission>(notifyPermission);
   const [canInstall, setCanInstall] = useState(!!deferredInstall);
   const smart = useSmartEnabled();
+  const [mode, setMode] = useNetMode();
+  // Есть ли в сборке APK: пункт про Android появляется только вместе с файлом
+  const health = useAsync((signal) => api.sourceHealth(signal), []);
+  // Умный поиск: Hub сообщает в /healthz, настроен ли embedder. Честный статус вместо «функции не видно».
+  const [semantic, setSemantic] = useState<boolean | null>(null);
+  useEffect(() => {
+    void semanticSearchSupported().then(setSemantic);
+  }, []);
+  const [motion] = useMotionPref();
   const standalone = window.matchMedia('(display-mode: standalone)').matches;
 
   useEffect(() => {
@@ -82,7 +95,27 @@ export function MorePage() {
       </div>
 
       <ul className="mx-4 overflow-hidden rounded-xl bg-surface">
-        {STANDALONE && <Item icon="sparkle" to="/assistant" title="Ассистент" sub="Скриншот, список или просьба — найдёт и скачает" />}
+        {STANDALONE && <ThemeItem />}
+        {/* Анимации: «Авто» слушает системную настройку, «Вкл» оживляет сцену и винил даже при выключенных эффектах */}
+        <Item
+          icon="disc"
+          title="Анимации"
+          sub={motion === 'on' ? 'Сцена едет и винил крутится всегда' : 'Как в системе: при выключенных эффектах всё стоит'}
+          onClick={() => setMotionPref(motion === 'on' ? 'auto' : 'on')}
+          right={<Switch on={motion === 'on'} />}
+        />
+        {/* Режим добычи музыки: онлайн — всё из интернета, офлайн — только то, что уже в библиотеке */}
+        <Item
+          icon={mode === 'offline' ? 'download' : 'wave'}
+          title="Режим"
+          sub={mode === 'offline'
+            ? 'Оффлайн: только песни из библиотеки, без интернета'
+            : 'Онлайн: поиск и волна берут новое из интернета'}
+          onClick={() => setMode(mode === 'offline' ? 'online' : 'offline')}
+          right={<span className={`text-xs font-semibold ${mode === 'offline' ? 'text-dim' : 'text-accent'}`}>
+            {mode === 'offline' ? 'Оффлайн' : 'Онлайн'}
+          </span>}
+        />
         {STANDALONE && (
           <Item
             icon="shuffleSmart"
@@ -92,13 +125,34 @@ export function MorePage() {
             right={<Switch on={smart} />}
           />
         )}
+        {/* Сеть: задержки источников и прокси — ответ на «песни долго грузятся» */}
+        <Item icon="radio" to="/net" title="Сеть и ускорение" sub="Кто тормозит и как пустить музыку через прокси" />
+        <Item icon="history" to="/stats" title="Итоги" sub="Ваша музыка в цифрах: топ, минуты, откуда запускали" />
+        {!semantic && (
+          <Item
+            icon="search"
+            title="Умный поиск"
+            sub={semantic === null ? 'Проверяем…' : 'Не включён: нужен embedder (векторы звука и текста)'}
+          />
+        )}
+        {/* С телефона: LAN-режим, QR и пароль — только админ может открыть порт наружу */}
+        {me.is_admin && (
+          <Item icon="radio" to="/phone" title="С телефона" sub="LAN-режим, QR-код и вход с телефона" />
+        )}
+        {me.is_admin && (
+          <Item icon="library" to="/storage" title="Хранилище" sub="Папка музыки, свои папки и пересканирование" />
+        )}
+        {me.is_admin && (
+          <Item icon="history" to="/backups" title="Резервные копии" sub="Копии базы раз в сутки: посмотреть и восстановить" />
+        )}
         <Item icon="upload" to="/upload" title="Загрузить файлы" sub="Свои аудиофайлы с телефона" />
         <Item icon="playlist" to="/playlists" title="Плейлисты" sub="Ваши плейлисты в Navidrome" />
         <Item icon="transfer" to="/import" title="Перенести музыку" sub="Из Яндекс Музыки и Spotify: ♥, плейлисты, альбомы" />
-        {me.is_admin && <Item icon="user" to="/admin" title="Пользователи и приглашения" sub="Расходы на ИИ, песни, коды для новых людей" />}
+        {/* Админка была доступна только по прямому адресу: из «Ещё» на неё не было ссылки */}
+        {me.is_admin && <Item icon="lock" to="/admin" title="Админка" sub="Пользователи, вкусы, миксы и волны" />}
         {me.is_admin && <SoulseekSettings />}
-        {/* the player is here: in the browser, and the app's own on Android */}
-        <Item icon="install" href="/app/latest.apk" title="Приложение для Android" sub="HomeMusic: офлайн, плеер в шторке, тот же аккаунт" />
+        {/* Ссылка на APK — только если файл реально есть в сборке (`/healthz.apk`), иначе она вела на 404 */}
+        {!SHELL && health.data?.apk && <Item icon="install" href="/app/latest.apk" title="Приложение для Android" sub="HomeMusic: офлайн, плеер в шторке, тот же аккаунт" />}
         {me.public_music_url && <Item icon="external" href={me.public_music_url} title="Navidrome" sub="Веб-интерфейс библиотеки" />}
         <Item
           icon="bell"
@@ -107,13 +161,25 @@ export function MorePage() {
           onClick={perm === 'default' ? enableNotifications : undefined}
           right={perm === 'granted' ? <Icon name="check" size={20} className="text-accent" /> : undefined}
         />
-        {canInstall && !standalone && <Item icon="install" title="Установить приложение" sub="На домашний экран, с «Поделиться» → WibeMusic" onClick={install} />}
+        {canInstall && !standalone && !SHELL && <Item icon="install" title="Установить приложение" sub="На домашний экран, с «Поделиться» → WibeMusic" onClick={install} />}
+        <Item icon="alert" to="/about" title="О приложении" sub="Версия, сборка, логи и диагностика" />
         <Item icon="logout" title="Выйти" onClick={doLogout} danger />
       </ul>
 
       <p className="px-6 py-6 text-center text-xs text-dim">WibeMusic · личный музыкальный сервис</p>
     </div>
   );
+}
+
+/** Theme of the standalone PWA: a tap cycles «как в системе» → светлая → тёмная. Inside the app the theme
+ * is the app's own, so the row is not shown there (the parent renders it only for STANDALONE). */
+function ThemeItem() {
+  const choice = useThemeChoice();
+  const onPick = () => {
+    const next = cycleTheme();
+    toast(`Тема: ${themeLabel(next).toLowerCase()}`, 'info');
+  };
+  return <Item icon="sun" title="Тема" sub={themeLabel(choice)} onClick={onPick} right={<Icon name="chevron" size={18} className="text-dim" />} />;
 }
 
 const SOULSEEK_STATE: Record<SoulseekStatusOut['state'], string> = {

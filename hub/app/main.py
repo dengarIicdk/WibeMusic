@@ -47,6 +47,12 @@ async def lifespan(app: FastAPI):
     from app.plays import scrobbles_loop
     from app.services import svc
 
+    from app import net as net_mod
+
+    # Прокси, сохранённый из приложения, важнее .env: он и есть «ускорение» на этом компьютере.
+    if s.cfg.net.proxy or s.cfg.net.proxy_hosts:
+        net_mod.apply_net(s.cfg.net.proxy, s.cfg.net.proxy_hosts)
+        log.info("net: proxy from config %s", s.cfg.net.proxy or "(empty)")
     svc.start()
     _import_handlers()
     pool = WorkerPool(s.cfg.jobs.workers)
@@ -77,6 +83,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     from app.api import (
         admin,
+        admin_system,
         auth,
         catalog,
         downloads,
@@ -87,10 +94,12 @@ def create_app() -> FastAPI:
         listen,
         medialib,
         mixes,
+        net as net_api,
         playlists,
         plays,
         search,
         smart_shuffle,
+        stats,
         system,
         uploads,
         wave,
@@ -100,7 +109,7 @@ def create_app() -> FastAPI:
                   openapi_url="/api/openapi.json", redoc_url=None)
     for r in (auth.router, search.router, catalog.router, downloads.router, listen.router, library.router, medialib.router,
               uploads.router, playlists.router, plays.router, mixes.router, wave.router, smart_shuffle.router, imports.router, events.router, system.router, admin.router,
-              insights.router):
+              insights.router, net_api.router, stats.router, admin_system.router):
         app.include_router(r)
     try:
         from app.api import assistant

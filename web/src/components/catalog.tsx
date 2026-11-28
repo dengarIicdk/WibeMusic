@@ -4,6 +4,7 @@ import { fmtDuration, recordTypeLabel, yearOf } from '../lib/format';
 import { downloadRef, listen, listenAll, shuffled, touchTrack, useListen, watchOnScreen, type ListenTrack } from '../lib/listen';
 import { canPlay, canPlayAll, playSongs, playTracks } from '../lib/player';
 import { STANDALONE } from '../lib/embedded';
+import { isOffline, useNetMode } from '../lib/netmode';
 import { Link, enc } from '../lib/router';
 import { Icon } from './Icon';
 import { LikeButton } from './LikeButton';
@@ -24,6 +25,7 @@ export function TrackStatus({
   onPlay?: () => void;
   busy?: boolean;
 }) {
+  useNetMode(); // переключение «Онлайн/Офлайн» в «Ещё» перерисовывает кнопку сразу
   if (owned && onPlay) return <IconButton icon="play" label="Слушать" onClick={onPlay} className="!text-accent" />;
   if (owned)
     return (
@@ -39,6 +41,8 @@ export function TrackStatus({
         качается
       </span>
     );
+  if (isOffline())
+    return <IconButton icon="download" label="Офлайн: скачивание выключено" onClick={() => {}} disabled className="text-dim" />;
   return <IconButton icon="download" label="Скачать трек" onClick={onDownload} busy={busy} className="text-muted hover:text-fg" />;
 }
 
@@ -251,7 +255,7 @@ export function ReleaseCard({ album, showArtist = false, onDownload, busy }: { a
       </Link>
       <div className="mt-1.5 flex items-center justify-between gap-1">
         <OwnedBadge status={album.owned_status} count={album.owned_count} total={album.nb_tracks} />
-        {onDownload && album.owned_status !== 'full' && (
+        {onDownload && album.owned_status !== 'full' && !isOffline() && (
           <IconButton icon="download" label={`Скачать «${album.title}»`} onClick={onDownload} busy={busy} className="-my-2 -mr-2 ml-auto text-muted" size={20} />
         )}
       </div>

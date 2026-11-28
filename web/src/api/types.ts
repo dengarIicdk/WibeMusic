@@ -388,6 +388,17 @@ export interface SearchTracksOut {
   next_offset?: number | null;
 }
 
+/** One line of the search field's dropdown: `text` fills the query, `ref` is the catalog artist to open. */
+export interface SuggestItem {
+  kind: 'library' | 'history' | 'artist';
+  text: string;
+  ref?: string | null;
+}
+
+export interface SuggestOut {
+  items: SuggestItem[];
+}
+
 export interface ProviderSearchOut {
   candidates: Candidate[];
   errors: string[];
@@ -919,6 +930,14 @@ export interface SoulseekStatusOut {
   search_error: boolean;
 }
 
+/** `GET /api/search/semantic`: library songs closest in meaning to the query, and why the list may be empty. */
+export interface SemanticOut {
+  tracks: LibTrackOut[];
+  /** false: the embedder is not configured or did not answer — the tab shows `reason` instead of results. */
+  available: boolean;
+  reason?: string | null;
+}
+
 export interface HealthOut {
   capabilities?: string[];
   ok: boolean;
@@ -1074,6 +1093,8 @@ export interface WaveStartIn {
   origin?: WaveOrigin | null;
   client?: string | null;
   restart_of?: string | null;
+  /** офлайн-режим: только песни из библиотеки, ни одного запроса к сети */
+  only_library?: boolean;
 }
 
 export type WaveOrigin = 'home_card' | 'catalog_card' | 'track_menu' | 'artist_menu' | 'player' | 'artist_page' | 'radio'
@@ -1139,6 +1160,50 @@ export interface SmartAddOut {
   playlist_id?: string | null;
 }
 
+export interface StatsRow {
+  title: string;
+  subtitle?: string | null;
+  plays: number;
+}
+
+export interface StatsOut {
+  days: number;
+  started: number;
+  finished: number;
+  skipped: number;
+  liked: number;
+  active_days: number;
+  minutes: number;
+  skip_rate: number;
+  top_artists: StatsRow[];
+  top_tracks: StatsRow[];
+  top_albums: StatsRow[];
+  on_repeat?: StatsRow | null;
+  contexts: StatsRow[];
+}
+
+export interface WaveScriptsOut {
+  /** песни библиотеки по алфавиту названий: latin, ru, ja (и "" — цифры/символы) */
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface NetProbeOut {
+  id: string;
+  title: string;
+  ms: number;
+  ok: boolean;
+  error: string;
+}
+
+export interface NetStatusOut {
+  proxy: string;
+  hosts: string[];
+  from_app: boolean;
+  verdict: string;
+  probes: NetProbeOut[];
+}
+
 export interface WaveOut {
   session_id: string;
   title: string;
@@ -1149,4 +1214,64 @@ export interface WaveOut {
   /** sources still answer: an empty `tracks` — ask again in a few seconds */
   pending: boolean;
   recorded?: PlayEventsOut | null;
+}
+
+// --- «Ещё»: о приложении, копии базы, хранилище, с телефона --------------------------------------
+
+export interface AboutOut {
+  version: string;
+  build: string | null;
+  built_at: string | null;
+  desktop: boolean;
+  public_url: string;
+  paths: Record<string, string>;
+}
+
+export interface LogOut {
+  name: string;
+  path: string | null;
+  lines: string[];
+}
+
+export interface BackupOut {
+  name: string;
+  kind: 'hub' | 'navidrome';
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface BackupsOut {
+  items: BackupOut[];
+  dir: string;
+}
+
+export interface FolderOut {
+  path: string;
+  exists: boolean;
+  bytes: number | null;
+}
+
+export interface StorageOut {
+  music_root: string;
+  library_dir: string;
+  folders: FolderOut[];
+  free_bytes: number | null;
+  total_bytes: number | null;
+  library_bytes: number | null;
+  need_restart: boolean;
+}
+
+export interface NetworkOut {
+  lan: boolean;
+  public_url: string;
+  hub_url: string;
+  lan_url: string | null;
+  admin_user: string;
+  password_available: boolean;
+  desktop: boolean;
+}
+
+export interface PasswordOut {
+  username: string;
+  password: string;
 }

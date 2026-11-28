@@ -111,8 +111,8 @@ class PrioritySemaphore:
         async with self._cond:
             if in_background():
                 await self._cond.wait_for(
-                    lambda: not in_background() and self._held < self.value
-                    or not self._urgent and self._held < self.value - self.reserve
+                    lambda: (not in_background() and self._held < self.value)
+                    or (not self._urgent and self._held < self.value - self.reserve)
                 )
             else:
                 self._urgent += 1
@@ -154,15 +154,64 @@ class WindowLimiter:
                 await asyncio.sleep(self.per - (now - self._times[0]) + 0.01)
 
 
+# Прокси, выбранный в приложении, поверх .env: применяется без перезапуска (см. `apply_net`).
+_proxy: str | None = None  # None — берём из окружения
+_hosts: str | None = None
+
+
+def apply_net(proxy: str, hosts: str) -> None:
+    global _proxy, _hosts
+    _proxy, _hosts = proxy.strip(), hosts.strip()
+
+
+def is_overridden() -> bool:
+    """Прокси задан из приложения (а не только из .env)."""
+    return _proxy is not None
+
+
+def proxy_url() -> str:
+    if _proxy is not None:
+        return _proxy
+    return getattr(get_settings(), "outbound_proxy", "") or ""
+
+
+def proxy_host_set() -> set[str]:
+    if _hosts is not None:
+        raw = _hosts
+    else:
+        s = get_settings()
+        raw = getattr(s, "outbound_proxy_hosts", None)
+        if raw is None:  # тесты и старые настройки держат готовый набор
+            raw = getattr(s, "proxy_hosts", "")
+    if isinstance(raw, (set, frozenset, list, tuple)):
+        return {str(h).strip().lower() for h in raw if str(h).strip()}
+    return {h.strip().lower() for h in str(raw).split(",") if h.strip()}
+
+
+def proxy_for_host(host: str) -> str | None:
+    """Прокси для одного хоста: "*" — все, иначе хост или его поддомен в списке."""
+    url = proxy_url()
+    if not url:
+        return None
+    for h in proxy_host_set():
+        if h == "*":
+            return url
+        h = h.removeprefix("*").lstrip(".")
+        if host == h or host.endswith(f".{h}"):
+            return url
+    return None
+
+
 def proxy_for_domains(*domains: str) -> str | None:
-    """Select a proxy for an extractor that uses one route for an entire service."""
-    s = get_settings()
-    if "*" in s.proxy_hosts:
-        return s.outbound_proxy or None
-    for host in s.proxy_hosts:
-        host = host.removeprefix("*").lstrip(".")
-        if any(host == domain or host.endswith(f".{domain}") for domain in domains):
-            return s.outbound_proxy or None
+    """Select a proxy for an extractor that uses one route for an entire service: подходит и сам домен, и любой
+    его поддомен в настройках (`music.youtube.com` закрывает `youtube.com`)."""
+    url = proxy_url()
+    if not url:
+        return None
+    for h in proxy_host_set():
+        h = h.removeprefix("*").lstrip(".")
+        if h == "*" or any(h == d or h.endswith(f".{d}") or d.endswith(f".{h}") for d in domains):
+            return url
     return None
 
 
@@ -170,15 +219,16 @@ def make_client(
     *,
     headers: dict[str, str] | None = None,
     timeout: float = 30,
-    proxy_hosts: set[str] | None = None,
+    proxy_hosts: set[str] | None = None,  # явные хосты для прокси; None — из настроек
     http2: bool = True,
 ) -> httpx.AsyncClient:
     """Proxy configured host trees; a wildcard alone selects the proxy for every request."""
     s = get_settings()
     mounts: dict[str, httpx.AsyncHTTPTransport] = {}
-    hosts = proxy_hosts if proxy_hosts is not None else s.proxy_hosts
-    if s.outbound_proxy and hosts:
-        transport = httpx.AsyncHTTPTransport(proxy=s.outbound_proxy, http2=http2)
+    url = proxy_url()
+    hosts = proxy_hosts if proxy_hosts is not None else proxy_host_set()
+    if url and hosts:
+        transport = httpx.AsyncHTTPTransport(proxy=url, http2=http2)
         for h in hosts:
             pattern = h if h.startswith("*") else f"*{h}"
             mounts[f"all://{pattern}"] = transport
@@ -190,7 +240,7 @@ def make_client(
         follow_redirects=True,
         http2=http2,
         # Env mounts for specific schemes or NO_PROXY can outrank a catch-all mount.
-        trust_env=not (s.outbound_proxy and "*" in hosts),
+        trust_env=not (url and "*" in hosts),
         mounts=mounts or None,
     )
 

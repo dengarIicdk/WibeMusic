@@ -1,6 +1,9 @@
-; WibeMusic desktop installer. Built by build-installer.ps1 (passes /DStageDir and /DRoot).
+﻿; WibeMusic desktop installer. Built by build-installer.ps1 (passes /DStageDir, /DRoot and /DAppVersion).
 #define AppName "WibeMusic"
-#define AppVersion "0.1.0"
+; build-installer.ps1 passes /DAppVersion from the root VERSION file
+#ifndef AppVersion
+  #define AppVersion "0.2.0"
+#endif
 
 [Setup]
 AppId={{6F1B8D2A-3C4E-4A9B-8E7D-2B5C9A0F1E34}
@@ -15,8 +18,12 @@ Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
 UninstallDisplayIcon={app}\python\python.exe
 SetupIconFile=wibemusic.ico
+; the app may be running while the installer replaces it: ask it to close instead of failing on a busy file
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
@@ -29,18 +36,65 @@ Name: "autostart"; Description: "Запускать WibeMusic при входе 
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"""; WorkingDir: "{app}"
+; A click starts the desktop shell: it has its own window (no stray browser tabs), starts the services itself and
+; opens the app in that window. The browser variant stays as a second entry for a machine where the shell fails.
+Name: "{group}\{#AppName}"; Filename: "{app}\shell\win-unpacked\{#AppName}.exe"; WorkingDir: "{app}\shell\win-unpacked"
+Name: "{group}\{#AppName} в браузере"; Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"""; WorkingDir: "{app}"
 Name: "{group}\Остановить {#AppName}"; Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"" --stop"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"""; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\shell\win-unpacked\{#AppName}.exe"; WorkingDir: "{app}\shell\win-unpacked"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WibeMusic"; ValueData: """{app}\python\pythonw.exe"" ""{app}\launcher.py"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WibeMusic"; ValueData: """{app}\shell\win-unpacked\WibeMusic.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"""; Description: "Запустить {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\shell\win-unpacked\{#AppName}.exe"; Description: "Запустить {#AppName}"; Flags: nowait postinstall skipifsilent
+; «С телефона» works without a manual firewall dialog: one rule, TCP 8080, trusted networks only (Private profile)
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""WibeMusic Hub"" dir=in action=allow protocol=TCP localport=8080 profile=private"; Flags: runhidden
 
 [UninstallRun]
 Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"" --stop"; Flags: runhidden; RunOnceId: "StopWibeMusic"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""WibeMusic Hub"""; Flags: runhidden; RunOnceId: "DeleteFirewallRule"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\hub\.venv"
+
+[Code]
+var
+  RemoveData: Boolean;
+
+{ The app holds its own files: stop the services before the installer replaces them. }
+procedure StopServices();
+var
+  ResultCode: Integer;
+begin
+  if FileExists(ExpandConstant('{app}\python\python.exe')) then
+    Exec(ExpandConstant('{app}\python\python.exe'),
+         '"' + ExpandConstant('{app}\launcher.py') + '" --stop',
+         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopServices();
+  Result := '';
+end;
+
+{ Music, databases and settings are not the installer's files: ask once, default «Нет». }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    StopServices();
+    if MsgBox('Удалить также музыку, базы и настройки?' + #13#10 +
+              'Музыка: ' + ExpandConstant('{userprofile}\Music\WibeMusic') + #13#10 +
+              'Данные: ' + ExpandConstant('{localappdata}\WibeMusic') + #13#10#13#10 +
+              '«Нет» — файлы останутся, и после установки всё вернётся.',
+              mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      RemoveData := True;
+  end;
+  if (CurUninstallStep = usPostUninstall) and RemoveData then
+  begin
+    DelTree(ExpandConstant('{userprofile}\Music\WibeMusic'), True, True, True);
+    DelTree(ExpandConstant('{localappdata}\WibeMusic'), True, True, True);
+  end;
+end;

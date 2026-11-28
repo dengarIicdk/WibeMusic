@@ -84,8 +84,9 @@ export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, clas
     let w = 0, h = 0;
     const resize = () => {
       const r = box.getBoundingClientRect();
-      // half resolution (at most ~1 px per CSS px): the blob is soft, the browser stretches it
-      const k = Math.min(window.devicePixelRatio || 1, 2) * 0.5;
+      // Soft glow, so resolution is invisible: 0.35 of the clamped DPR is still smooth and shades ~2x fewer
+      // pixels than 0.5. On this machine the full-screen blob was the largest single CPU cost while idle.
+      const k = Math.min(window.devicePixelRatio || 1, 2) * 0.35;
       w = Math.max(2, Math.round(r.width * k));
       h = Math.max(2, Math.round(r.height * k));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -107,7 +108,7 @@ export function WaveGlow({ playing, cover, center = [0.5, 0.5], zoom = 0.9, clas
       raf = 0;
       if (!onScreen || document.hidden) return;
       raf = requestAnimationFrame(frame);
-      if (now - drawn < 32) return; // ~30 fps is plenty for a shape this slow
+      if (now - drawn < 42) return; // ~24 fps: the blob drifts, nobody can tell it from 30
       const dt = last ? (now - last) / 1000 : 0;
       last = now;
       drawn = now;

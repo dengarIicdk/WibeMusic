@@ -104,8 +104,24 @@ def _radio(artists: list[dict]) -> list[NdArtistOut]:
 @router.get("/home", response_model=NdHomeOut)
 async def home(user: User = Depends(current_user)):
     async def load(nd: NavidromeClient):
-        return await asyncio.gather(*(nd.get_album_list2(t, size=HOME_ROW) for t in ("recent", "frequent", "newest", "starred")),
-                                    nd.get_artists())
+        async def rows(list_type: str) -> list[dict]:
+            # Пустая библиотека — это не ошибка: Navidrome отвечает «not found» (70) на любой список, а первый
+            # запуск должен показывать пустую главную, а не красную карточку «Не найдено в библиотеке».
+            try:
+                return await nd.get_album_list2(list_type, size=HOME_ROW)
+            except SubsonicError as e:
+                if e.code == 70:
+                    return []
+                raise
+
+        rows_ = await asyncio.gather(*(rows(t) for t in ("recent", "frequent", "newest", "starred")))
+        try:
+            artists = await nd.get_artists()
+        except SubsonicError as e:
+            if e.code != 70:
+                raise
+            artists = []
+        return [*rows_, artists]
 
     recent, frequent, newest, starred, artists = await nd_call(user, load)
     return NdHomeOut(recent=[album_out(a) for a in recent], frequent=[album_out(a) for a in frequent],

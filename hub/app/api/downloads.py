@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
-from app.api.schemas import DownloadBatchOut, DownloadIn, DownloadItemOut, DownloadTrackIn, RetryIn
+from app.api.schemas import DismissIn, DownloadBatchOut, DownloadIn, DownloadItemOut, DownloadTrackIn, RetryIn
 from app.auth import current_user, user_navidrome
 from app.catalog.models import split_ref
 from app.db import get_session
@@ -293,6 +293,47 @@ async def cancel(item_id: int, user: User = Depends(current_user), s: AsyncSessi
     out = item_out(item)
     bus.publish(user.id, "download", out.model_dump(mode="json"))
     return out
+
+
+@router.post("/items/{item_id}/dismiss")
+async def dismiss(item_id: int, user: User = Depends(current_user),
+                  s: AsyncSession = Depends(get_session, scope="function")):
+    """Убрать запись из списка, а не «отменить»: у ненайденной песни нет ни файла, ни места в очереди.
+
+    Строка удаляется, чтобы список не превращался в свалку из «не найдено» — а ♥-якорь снимается так же, как при
+    отмене, иначе песня осталась бы в «Понравившихся» без файла."""
+    item = await _own_item(s, user, item_id)
+    if item.status in ("queued", "searching", "downloading", "tagging", "importing"):
+        raise HTTPException(409, "Загрузка ещё идёт: сначала отмените её")
+    if item.status != "done":
+        from app.favorites import download_failed
+        await download_failed(s, item)
+    await s.delete(item)
+    await s.commit()
+    return {"removed": 1, "id": item_id}
+
+
+@router.post("/dismiss")
+async def dismiss_many(body: DismissIn, user: User = Depends(current_user),
+                       s: AsyncSession = Depends(get_session, scope="function")):
+    """Пакетно: «убрать все ненайденные». Идущие загрузки пропускаются, а не ломают запрос."""
+    ids = [i for i in body.ids if i > 0][:500]
+    if not ids:
+        return {"removed": 0, "skipped": 0}
+    rows = list((await s.execute(select(DownloadItem).where(DownloadItem.user_id == user.id,
+                                                           DownloadItem.id.in_(ids)))).scalars())
+    removed = skipped = 0
+    for item in rows:
+        if item.status in ("queued", "searching", "downloading", "tagging", "importing"):
+            skipped += 1
+            continue
+        if item.status != "done":
+            from app.favorites import download_failed
+            await download_failed(s, item)
+        await s.delete(item)
+        removed += 1
+    await s.commit()
+    return {"removed": removed, "skipped": skipped}
 
 
 @router.post("/clear")

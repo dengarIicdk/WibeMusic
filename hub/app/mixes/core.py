@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.catalog.models import CatalogTrack, split_ref
@@ -56,13 +57,27 @@ FAILED = ("failed", "needs_review", "cancelled")
 
 
 async def settings_of(s: AsyncSession, user_id: int) -> MixSettings:
+    """Настройки микса пользователя, при первом обращении — с дефолтами.
+
+    Первый вход открывает несколько экранов сразу (страница и её виджеты), и два параллельных запроса успевали
+    оба увидеть «строки нет» — второй падал на `UNIQUE constraint failed: mix_settings.user_id`. Поэтому вставка
+    идёт в своём SAVEPOINT: проигравший гонку откатывает только её и перечитывает строку победителя."""
     row = await s.get(MixSettings, user_id)
-    if row is None:
-        row = MixSettings(user_id=user_id, mode="normal", mix_hour=get_settings().cfg.mixes.default_hour,
-                          artists_json=[])
-        s.add(row)
-        await s.flush()
-    return row
+    if row is not None:
+        return row
+    try:
+        async with s.begin_nested():
+            row = MixSettings(user_id=user_id, mode="normal", mix_hour=get_settings().cfg.mixes.default_hour,
+                              artists_json=[])
+            s.add(row)
+            await s.flush()
+        return row
+    except IntegrityError:
+        # строку создал параллельный запрос: его данные и есть правда
+        row = await s.get(MixSettings, user_id)
+        if row is None:  # pragma: no cover - только если строку удалили между запросами
+            raise
+        return row
 
 
 async def current_mix(s: AsyncSession, user_id: int) -> Mix | None:

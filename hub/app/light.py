@@ -186,7 +186,9 @@ async def _encode(src: Path, key: str) -> Path:
                 _failed[key] = time.monotonic()
                 log.warning("light %s: not encoded: %r", src.name, e)
             raise
-        log.info("light %s: %d → %d KB (%.1f s)", src.name, src.stat().st_size // 1024, dest.stat().st_size // 1024,
+        size = (await asyncio.to_thread(src.stat)).st_size
+        dest_size = (await asyncio.to_thread(dest.stat)).st_size
+        log.info("light %s: %d → %d KB (%.1f s)", src.name, size // 1024, dest_size // 1024,
                  time.monotonic() - t0)
     await asyncio.to_thread(prune, root(), MAX_BYTES, {k + SUFFIX for k in _jobs} | {dest.name})
     return dest

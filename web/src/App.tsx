@@ -1,5 +1,6 @@
+import { lazy, Suspense, type ReactNode } from 'react';
 import { setListeningAccount } from './lib/plays';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ApiError, UNAUTHORIZED_EVENT, api, errorMessage, invalidateCache } from './api/client';
 import type { MeOut } from './api/types';
 import { MiniPlayer, PlayerSpacer } from './components/MiniPlayer';
@@ -9,38 +10,52 @@ import { ErrorState, Spinner, cx } from './components/ui';
 import { EMBEDDED, STANDALONE } from './lib/embedded';
 import { hubEvents } from './lib/events';
 import { restoreListening, stopListening } from './lib/listen';
+import { useMotionRoot } from './lib/motion';
+import { installSystemControls } from './lib/systemControls';
 import { restoreWave } from './lib/wave';
 import { resetStars } from './lib/stars';
 import { startNotificationWatcher, stopNotificationWatcher } from './lib/notify';
 import { SessionContext } from './lib/session';
 import { matchPath, navigate, useRoute, type Route } from './lib/router';
-import { AdminPage } from './pages/Admin';
-import { AdminUserPage } from './pages/AdminUser';
-import { TasteMatrixPage } from './pages/insights/Matrix';
-import { InsightsOverviewPage } from './pages/insights/Overview';
-import { MixDetailPage, WaveDetailPage } from './pages/insights/Recs';
-import { TrackWeightPage } from './pages/insights/Track';
+import { startHotkeys, VolumeMirror } from './lib/hotkeys';
 import { AlbumPage } from './pages/Album';
 import { ArtistPage } from './pages/Artist';
 import { CatalogGenresPage, GenrePage, CatalogPlaylistPage } from './pages/CatalogCollections';
-import { AssistantChatsPage, AssistantPage } from './pages/Assistant';
-import { AssistantTaskPage } from './pages/AssistantTask';
-import { DownloadDetailPage } from './pages/DownloadDetail';
-import { DownloadsPage } from './pages/Downloads';
-import { HomePage } from './pages/Home';
-import { ImportItemsPage, ImportPage, ImportsPage } from './pages/Import';
+// Heavy, rarely-first-opened screens are lazy chunks: they don't belong in the startup bundle.
+const AdminPage = lazy(() => import('./pages/Admin').then((m) => ({ default: m.AdminPage })));
+const AdminUserPage = lazy(() => import('./pages/AdminUser').then((m) => ({ default: m.AdminUserPage })));
+const TasteMatrixPage = lazy(() => import('./pages/insights/Matrix').then((m) => ({ default: m.TasteMatrixPage })));
+const InsightsOverviewPage = lazy(() => import('./pages/insights/Overview').then((m) => ({ default: m.InsightsOverviewPage })));
+const MixDetailPage = lazy(() => import('./pages/insights/Recs').then((m) => ({ default: m.MixDetailPage })));
+const WaveDetailPage = lazy(() => import('./pages/insights/Recs').then((m) => ({ default: m.WaveDetailPage })));
+const TrackWeightPage = lazy(() => import('./pages/insights/Track').then((m) => ({ default: m.TrackWeightPage })));
+const AssistantChatsPage = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.AssistantChatsPage })));
+const AssistantPage = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.AssistantPage })));
+const AssistantTaskPage = lazy(() => import('./pages/AssistantTask').then((m) => ({ default: m.AssistantTaskPage })));
+const DownloadDetailPage = lazy(() => import('./pages/DownloadDetail').then((m) => ({ default: m.DownloadDetailPage })));
+const DownloadsPage = lazy(() => import('./pages/Downloads').then((m) => ({ default: m.DownloadsPage })));
+const ImportItemsPage = lazy(() => import('./pages/Import').then((m) => ({ default: m.ImportItemsPage })));
+const ImportPage = lazy(() => import('./pages/Import').then((m) => ({ default: m.ImportPage })));
+const ImportsPage = lazy(() => import('./pages/Import').then((m) => ({ default: m.ImportsPage })));
+const AboutPage = lazy(() => import('./pages/About').then((m) => ({ default: m.AboutPage })));
+const BackupsPage = lazy(() => import('./pages/Backups').then((m) => ({ default: m.BackupsPage })));
+const StoragePage = lazy(() => import('./pages/Storage').then((m) => ({ default: m.StoragePage })));
+const PhonePage = lazy(() => import('./pages/Phone').then((m) => ({ default: m.PhonePage })));
 import { LibraryPage } from './pages/Library';
 import { LibraryAlbumPage } from './pages/LibraryAlbum';
 import { LoginPage } from './pages/Login';
 import { ArtistsPage, LikedPage, NdAlbumPage, NdAlbumsPage, NdArtistPage, PlaylistPage } from './pages/MediaLibrary';
 import { MixPage, TastePage } from './pages/Mix';
 import { MorePage } from './pages/More';
+import { NetPage } from './pages/Net';
+import { StatsPage } from './pages/Stats';
 import { PlayerPage } from './pages/Player';
 import { PlaylistsPage } from './pages/Playlists';
 import { SearchPage, searchTab } from './pages/Search';
 import { SharePage } from './pages/Share';
 import { UploadPage } from './pages/Upload';
 import { VibePage } from './pages/Vibe';
+import { HomePage } from './pages/Home';
 
 type RouteDef = [pattern: string, tab: Tab | null, render: (p: Record<string, string>, r: Route) => ReactNode];
 
@@ -96,6 +111,12 @@ const ROUTES: RouteDef[] = [
     ),
   ],
   ['/more', 'more', () => <MorePage />],
+  ['/net', 'more', () => <NetPage />],
+  ['/about', 'more', () => <AboutPage />],
+  ['/backups', 'more', () => <BackupsPage />],
+  ['/storage', 'more', () => <StoragePage />],
+  ['/phone', 'more', () => <PhonePage />],
+  ['/stats', 'more', () => <StatsPage />],
   ['/admin', 'more', () => <AdminPage />],
   ['/admin/user/:id', 'more', (p) => <AdminUserPage key={p.id} id={Number(p.id)} />],
   ['/admin/insights', 'more', () => <InsightsOverviewPage />],
@@ -108,6 +129,15 @@ const ROUTES: RouteDef[] = [
 
 const lastByTab: Partial<Record<Tab, string>> = {};
 
+/** While a lazy screen chunk is loading. */
+function PageFallback() {
+  return (
+    <div className="flex min-h-[50dvh] items-center justify-center">
+      <Spinner className="text-accent" />
+    </div>
+  );
+}
+
 function resolve(route: Route): { tab: Tab | null; node: ReactNode } | null {
   for (const [pattern, tab, render] of ROUTES) {
     const params = matchPath(pattern, route.path);
@@ -117,6 +147,9 @@ function resolve(route: Route): { tab: Tab | null; node: ReactNode } | null {
 }
 
 export function App() {
+  useMotionRoot(); // html[data-motion] — переключатель «Анимации» в «Ещё»
+  // Медиаклавиши и трей: оболочка спрашивает window.__wibeState и зовёт window.__wibeControl
+  useEffect(() => installSystemControls(), []);
   const [me, setMe] = useState<MeOut | null | undefined>(undefined);
   const [bootError, setBootError] = useState<string>();
   const route = useRoute();
@@ -149,6 +182,9 @@ export function App() {
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
+
+  // desktop keyboard shortcuts (Space / ↑↓ / «/») — once, for the whole app
+  useEffect(() => startHotkeys(), []);
 
   useEffect(() => {
     if (!me) return;
@@ -213,7 +249,12 @@ export function App() {
   return (
     <SessionContext.Provider value={{ me, logout }}>
       <main className={cx('mx-auto min-h-dvh', wide ? 'max-w-6xl' : 'max-w-2xl', !EMBEDDED && 'md:ml-56 md:mr-0 md:max-w-none md:px-8', !fullPlayer && 'pb-[calc(var(--tabbar-h)+16px+env(safe-area-inset-bottom))]')}>
-        {resolved?.node}
+        <Suspense fallback={<PageFallback />}>
+          {/* A key per path: a short fade between screens (CSS, disabled with prefers-reduced-motion). */}
+          <div key={route.path} className="anim-fade">
+            {resolved?.node}
+          </div>
+        </Suspense>
         {!fullPlayer && <PlayerSpacer />}
       </main>
       {!fullPlayer && (
@@ -224,6 +265,7 @@ export function App() {
         </>
       )}
       <Overlays />
+      <VolumeMirror />
     </SessionContext.Provider>
   );
 }

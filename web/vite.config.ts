@@ -36,6 +36,20 @@ export default defineConfig(({ command, mode }) => ({
     emptyOutDir: true,
     target: 'es2022',
     assetsDir: 'assets',
+    // Keep the startup bundle small: framework code and lazy-loaded screens get their own chunks
+    // (the service worker precaches what index.html references and caches the rest on first fetch).
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Three.js is only for the 3D taste map: its own chunk, fetched on demand, never with the startup bundle
+            { name: 'three', test: /node_modules[\\/]three[\\/]/ },
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+            { name: 'vendor', test: /node_modules[\\/]/ },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 5173,

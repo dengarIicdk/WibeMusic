@@ -204,6 +204,19 @@ async def test_home_rows_and_radio_with_liked_artists_first(env):
     assert types == ["frequent", "newest", "recent", "starred"]
 
 
+async def test_home_of_an_empty_library_is_empty_not_an_error(env):
+    """Первый запуск: Navidrome отвечает «not found» (70) на каждый список, и это не повод показывать ошибку."""
+    fail = env["state"]["fail"]
+    for name in ("getAlbumList2", "getArtists"):
+        fail[name] = 70
+
+    r = await env["client"].get("/api/nd/home")
+
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["recent"] == [] and d["frequent"] == [] and d["newest"] == [] and d["starred"] == [] and d["radio"] == []
+
+
 async def test_artists_artist_page_and_album_lists(env):
     c = env["client"]
     assert [a["id"] for a in (await c.get("/api/nd/artists")).json()] == ["arX", "arK"]

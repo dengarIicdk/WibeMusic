@@ -22,6 +22,7 @@ from app.models import User
 from app.providers.base import ProviderError
 from app.providers.soulseek import SoulseekProvider
 from app.services import svc
+from app.version import built_at, version as app_version
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["system"])
@@ -56,9 +57,25 @@ def web_build(static_dir: Path) -> str | None:
     return _build_cache[1]
 
 
+def capabilities() -> list[str]:
+    """What this Hub can do, for the interface to show or hide a feature. A cheap local check, no network: the
+    embedder being down at the moment must not make a tab disappear and reappear on every poll."""
+    from app.mixes import embedder
+
+    caps = list(HealthOut.model_fields["capabilities"].default)
+    if embedder.configured():
+        caps.append("semantic_search_v1")
+    return caps
+
+
 @router.get("/healthz", response_model=HealthOut)
 async def healthz():
-    return HealthOut(ok=True, navidrome=await _navidrome_ok(), web_build=web_build(get_settings().static_dir))
+    # svc.health(): {"hitmoz": True} — True значит «не отвечает, ушёл в конец очереди» (services.DOWN_S, 600 с)
+    sources = {name: ("down" if down else "ok") for name, down in svc.health().items()}
+    static_dir = get_settings().static_dir
+    apk = (static_dir / "app" / "latest.apk").exists()
+    return HealthOut(ok=True, navidrome=await _navidrome_ok(), web_build=web_build(static_dir), version=app_version(),
+                     sources=sources, apk=apk, capabilities=capabilities())
 
 
 @router.get("/api/system/health", response_model=HealthOut)
@@ -74,7 +91,7 @@ async def health(user: User = Depends(admin_user)):
             providers["hitmoz_domain"] = {"ok": False, "error": repr(e)}
     providers["search"] = await smoke_test_providers()
     return HealthOut(ok=True, navidrome=await _navidrome_ok(), providers=providers,
-                     web_build=web_build(get_settings().static_dir))
+                     web_build=web_build(get_settings().static_dir), capabilities=capabilities())
 
 
 @router.get("/api/system/soulseek", response_model=SoulseekStatusOut)
@@ -205,7 +222,6 @@ async def apk_file():
 async def apk_artifact(name: str):
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
-
     from starlette.concurrency import run_in_threadpool
 
     path = await run_in_threadpool(_artifact, name, verify=True)

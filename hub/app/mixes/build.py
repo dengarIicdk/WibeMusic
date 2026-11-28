@@ -385,7 +385,7 @@ async def link_library(cands: dict[str, Cand]) -> None:
                 nd[song].nd_song_id, nd[song].library_track_id = song, tid
 
 
-def keep_reason(c: Cand, p: Profile, cfg) -> str | None:
+def keep_reason(c: Cand, p: Profile, cfg, allow_recent: bool = False) -> str | None:
     """Return the first rejection reason, or None when kept; sets `familiar`."""
     t = c.track
     ref = t.ref if t.source == "dz" else None
@@ -398,7 +398,8 @@ def keep_reason(c: Cand, p: Profile, cfg) -> str | None:
     known = p.find(ref=ref, nd_song_id=c.nd_song_id, fp=fingerprint(t.artist, t.title))
     if isinstance(p, V2Profile):
         c.familiar = bool(known and known.familiar) or p.artist_listens.get(c.artist, 0) > UNFAMILIAR_MAX_LISTENS
-        if known and known.familiar and known.last_heard and known.last_heard >= p.now - timedelta(days=RECENT_DAYS):
+        if (not allow_recent and known and known.familiar and known.last_heard
+                and known.last_heard >= p.now - timedelta(days=RECENT_DAYS)):
             return "recent"
         return None
     if known is not None:
@@ -412,9 +413,10 @@ def keep_reason(c: Cand, p: Profile, cfg) -> str | None:
     return None
 
 
-def keep(c: Cand, p: Profile, cfg) -> bool:
-    """Filters (MIXES.md 6.1.2); sets `familiar`."""
-    return keep_reason(c, p, cfg) is None
+def keep(c: Cand, p: Profile, cfg, allow_recent: bool = False) -> bool:
+    """Filters (MIXES.md 6.1.2); sets `familiar`. `allow_recent` — аварийный набор из библиотеки: там повтор
+    лучше пустоты (иначе редкий язык вроде японского не заиграет никогда)."""
+    return keep_reason(c, p, cfg, allow_recent) is None
 
 
 def popularity(rank: int | None) -> float:

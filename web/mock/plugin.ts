@@ -908,7 +908,13 @@ function mixToday() {
 // --- router ----------------------------------------------------------------------------------------
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
-  const url = new URL(req.url ?? '/', 'http://x');
+  // a browser may ask for odd targets (`//favicon.ico`): never crash the mock on those
+  let url: URL;
+  try {
+    url = new URL(req.url ?? '/', 'http://x');
+  } catch {
+    return false;
+  }
   const p = decodeURIComponent(url.pathname);
   const m = req.method ?? 'GET';
   const authed = (req.headers.cookie ?? '').includes('hm_session=mock');
@@ -917,7 +923,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     send(res, 200, coverSvg(p.slice(12).replace(/\.svg$/, '')), 'image/svg+xml');
     return true;
   }
-  if (p === '/healthz') return send(res, 200, { ok: true, navidrome: true, providers: {}, capabilities: favoriteControls.typed ? ['typed_favorites_v1'] : [] }), true;
+  if (p === '/healthz') return send(res, 200, { ok: true, navidrome: true, providers: {}, capabilities: [...(favoriteControls.typed ? ['typed_favorites_v1'] : []), 'semantic_search_v1'] }), true;
   if (!p.startsWith('/api/')) return false;
 
   await delay(150 + Math.random() * 250);
@@ -1048,6 +1054,36 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolea
     }
     res.setHeader('Cache-Control', 'no-store');
     return send(res, 200, { queries: searchHistory }), true;
+  }
+  if (p === '/api/search/suggest') {
+    // the real Hub answers from its FTS index, the user's history and the cached catalog: here the same three sources
+    const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+    if (!q) return send(res, 200, { items: [] }), true;
+    const items: Array<{ kind: string; text: string; ref?: string }> = [];
+    for (const t of libTracks) {
+      if (t.title.toLowerCase().startsWith(q)) items.push({ kind: 'library', text: t.title });
+    }
+    for (const h of searchHistory) {
+      if (h.toLowerCase().startsWith(q)) items.push({ kind: 'history', text: h });
+    }
+    for (const a of ARTISTS) {
+      if (a.name.toLowerCase().startsWith(q)) items.push({ kind: 'artist', text: a.name, ref: a.ref });
+    }
+    res.setHeader('Cache-Control', 'private, max-age=30');
+    return send(res, 200, { items: items.slice(0, 8) }), true;
+  }
+  if (p === '/api/search/semantic') {
+    // the real Hub asks the embedder; here the "meaning" is a stable pseudo-random pick, with one query that shows the
+    // degraded state so the tab can be looked at both ways
+    const q = (url.searchParams.get('q') ?? '').trim();
+    if (!q) return send(res, 200, { tracks: [], available: true, reason: null }), true;
+    if (q.toLowerCase().includes('оффлайн') || q.toLowerCase().includes('offline')) {
+      return send(res, 200, { tracks: [], available: false, reason: 'Модель не ответила, показать похожие по смыслу нечем' }), true;
+    }
+    let h = 2166136261;
+    for (const ch of q) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    const tracks = libTracks.filter((_, i) => (h + i * 7) % 3 !== 0).slice(0, 12).map(libTrackOut);
+    return send(res, 200, { tracks, available: true, reason: tracks.length ? null : 'Похожие песни ещё не проиндексированы' }), true;
   }
   if (p === '/api/search') {
     const q = (url.searchParams.get('q') ?? '').toLowerCase();

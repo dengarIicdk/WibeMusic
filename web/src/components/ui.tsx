@@ -1,4 +1,4 @@
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react';
 import { goBack } from '../lib/router';
 import { downloadStatusLabel, percent } from '../lib/format';
 import type { OwnedStatus } from '../api/types';
@@ -55,6 +55,7 @@ export function IconButton({ icon, label, busy, size = 22, filled, className, di
       type="button"
       aria-label={label}
       title={label}
+      data-tip={label} /* CSS tooltip on desktop (index.css); the attribute is harmless elsewhere */
       className={cx(
         'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg transition hover:bg-fg/10 active:scale-95 disabled:opacity-40',
         className,
@@ -111,6 +112,62 @@ export function Empty({ icon = 'note', title, text, children }: { icon?: IconNam
       {text && <p className="max-w-xs text-sm text-muted">{text}</p>}
       {children}
     </div>
+  );
+}
+
+/** Alias: an empty state is an «Empty» with a hint and usually an action inside. */
+export const EmptyState = Empty;
+
+// --- primitives -------------------------------------------------------------------------------
+
+/** A quiet label pill (genres, counters, meta). */
+export function Chip({ children, tone = 'default', className }: { children: ReactNode; tone?: 'default' | 'accent' | 'warn' | 'danger' | 'info'; className?: string }) {
+  const tones = {
+    default: 'bg-fg/8 text-muted',
+    accent: 'bg-accent/15 text-accent',
+    warn: 'bg-warn/15 text-warn',
+    danger: 'bg-danger/15 text-danger',
+    info: 'bg-info/15 text-info',
+  } as const;
+  return <span className={cx('inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium', tones[tone], className)}>{children}</span>;
+}
+
+/** A raised rounded container (cards on «Ещё», details blocks). */
+export function Card({ children, className, ...rest }: { children: ReactNode; className?: string } & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={cx('rounded-xl bg-surface shadow-card', className)} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+/** One tappable row of a settings/menu list (icon, title, sub, right slot). */
+export function ListItem({ icon, title, sub, right, onClick, danger, className }: {
+  icon?: IconName;
+  title: ReactNode;
+  sub?: ReactNode;
+  right?: ReactNode;
+  onClick?: () => void;
+  danger?: boolean;
+  className?: string;
+}) {
+  const inner = (
+    <>
+      {icon && <Icon name={icon} size={22} className={danger ? 'text-danger' : 'text-muted'} />}
+      <span className="min-w-0 flex-1">
+        <span className={cx('block', danger && 'text-danger')}>{title}</span>
+        {sub && <span className="block truncate text-xs text-muted">{sub}</span>}
+      </span>
+      {right}
+    </>
+  );
+  const cls = cx('flex min-h-12 w-full items-center gap-4 px-4 py-2 text-left transition-colors', onClick && 'hover:bg-fg/5 active:bg-fg/10', className);
+  return onClick ? (
+    <button type="button" onClick={onClick} className={cls}>
+      {inner}
+    </button>
+  ) : (
+    <div className={cls}>{inner}</div>
   );
 }
 

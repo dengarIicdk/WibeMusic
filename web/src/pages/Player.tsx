@@ -3,6 +3,8 @@ import { Icon } from '../components/Icon';
 import { LikeButton } from '../components/LikeButton';
 import { TrackMenuButton } from '../components/TrackMenu';
 import { Button, Cover, Empty, IconButton, Spinner, cx } from '../components/ui';
+import { WaveGlow } from '../components/WaveGlow';
+import { Vinyl } from '../components/Vinyl';
 import { fmtDuration, providerLabel } from '../lib/format';
 import {
   cycleRepeat,
@@ -84,8 +86,25 @@ export function PlayerPage() {
         <TrackMenuButton track={{ ...track, nd_song_id: info?.nd_song_id }} inPlayer />
       </div>
 
-      <div className="px-6 pt-2">
-        <Cover src={track.cover_url || track.cover_small_url} alt={track.title} className="mx-auto aspect-square w-full max-w-[22rem] shadow-2xl" />
+      <div className="relative px-6 pt-2">
+        {/* the glow of the playing track: the cover's colors breathe behind the artwork while it sounds */}
+        <WaveGlow
+          playing={playing}
+          cover={track.cover_small_url || track.cover_url}
+          center={[0.5, 0.5]}
+          zoom={1.4}
+          className="pointer-events-none absolute inset-0 opacity-60"
+          style={{ maskImage: 'radial-gradient(closest-side, #000 60%, transparent 100%)', WebkitMaskImage: 'radial-gradient(closest-side, #000 60%, transparent 100%)' }}
+        />
+        {/* «Винил вайба»: обложка как лейбл на пластинке, тонарм опускается, пока звучит трек */}
+        <Vinyl
+          key={track.ref}
+          src={track.cover_url || track.cover_small_url}
+          alt={track.title}
+          playing={playing}
+          tonearm
+          className="player-cover anim-fade relative mx-auto w-full max-w-[22rem]"
+        />
       </div>
 
       <div className="flex items-center gap-2 px-6 pt-6">
@@ -222,6 +241,10 @@ function Queue({ queue, index, onWave }: { queue: readonly ListenTrack[]; index:
     current.current?.scrollIntoView({ block: 'nearest' });
   }, []);
 
+  // touch: a swipe to the left takes a track out of the queue (a tap still plays it)
+  const touch = useRef<{ x: number; y: number; i: number } | null>(null);
+  const drag = useRef<number | null>(null);
+
   return (
     <section aria-label="Очередь" className="mt-6 flex-1 rounded-t-2xl bg-surface pb-[calc(16px+env(safe-area-inset-bottom))]">
       <div className="flex items-center justify-between px-4 pb-1 pt-4">
@@ -234,8 +257,35 @@ function Queue({ queue, index, onWave }: { queue: readonly ListenTrack[]; index:
             key={`${t.ref}:${i}`}
             ref={i === index ? current : undefined}
             className={cx('flex min-h-14 items-center gap-3 pl-4 pr-1', i < index && 'opacity-50', i === index && 'bg-fg/5')}
+            onTouchStart={(e) => {
+              const p = e.touches[0];
+              touch.current = { x: p.clientX, y: p.clientY, i };
+            }}
+            onTouchEnd={(e) => {
+              const s = touch.current;
+              touch.current = null;
+              if (!s || s.i === index || s.i <= index + 1) return;
+              const p = e.changedTouches[0];
+              if (s.x - p.clientX > 70 && Math.abs(p.clientY - s.y) < 40) void removeFromQueue(s.i);
+            }}
+            draggable={i > index}
+            onDragStart={(e) => {
+              drag.current = i;
+              e.dataTransfer.effectAllowed = 'move';
+            }}
+            onDragOver={(e) => {
+              if (drag.current !== null && drag.current !== i) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (drag.current !== null && drag.current !== i) moveInQueue(drag.current, i);
+              drag.current = null;
+            }}
+            onDragEnd={() => {
+              drag.current = null;
+            }}
           >
-            <button type="button" onClick={() => playQueueAt(i)} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 text-left" aria-label={`Слушать «${t.title}»`}>
+            <button type="button" onClick={() => playQueueAt(i)} className="flex min-w-0 flex-1 cursor-grab items-center gap-3 py-1.5 text-left" aria-label={`Слушать «${t.title}»`}>
               <Cover src={t.cover_small_url || t.cover_url} size={40} alt="" />
               <span className="min-w-0 flex-1">
                 <span className={cx('block truncate text-[15px]', i === index && 'font-semibold text-accent')}>{t.title}</span>
@@ -249,9 +299,9 @@ function Queue({ queue, index, onWave }: { queue: readonly ListenTrack[]; index:
                 </span>
               </span>
             </button>
-            {i > index + 1 && <IconButton icon="back" label="Поднять выше" onClick={() => moveInQueue(i, i - 1)} size={18} className="w-9 rotate-90 text-muted" />}
-            {i !== index && <IconButton icon="x" label="Убрать из очереди" onClick={() => removeFromQueue(i)} size={18} className="w-9 text-muted" />}
-            <TrackMenuButton track={t} className="w-9" inPlayer />
+            {i > index + 1 && <IconButton icon="back" label="Поднять выше" onClick={() => moveInQueue(i, i - 1)} size={18} className="h-11 w-11 rotate-90 text-muted" />}
+            {i !== index && <IconButton icon="x" label="Убрать из очереди" onClick={() => void removeFromQueue(i)} size={18} className="h-11 w-11 text-muted" />}
+            <TrackMenuButton track={t} className="h-11 w-11" inPlayer />
           </li>
         ))}
       </ul>

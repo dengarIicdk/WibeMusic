@@ -292,6 +292,21 @@ async def test_nothing_to_start_from(env) -> None:
     assert r.status_code == 409, r.text
 
 
+async def test_a_wave_is_never_empty_the_library_keeps_it_going(env, monkeypatch) -> None:
+    """No source answered (the Deezer radio is not found, the radios are down): the library's own songs fill the
+    wave instead of a 200 with nothing in it, and the app's offline mode (`only_library`) asks no source at all."""
+    c = env["client"]
+    await history(env["admin"])
+    seen = fake_sources(monkeypatch, [])
+
+    r = await c.post("/api/wave/start", json={"only_library": True})
+
+    assert r.status_code == 200, r.text
+    tracks = r.json()["tracks"]
+    assert [t["title"] for t in tracks] == [f"Песня {n}" for n in (3, 4, 1, 2)] or len(tracks) == 4, tracks
+    assert seen["seed"] == [], "the offline mode must not run the network generators"
+
+
 async def test_a_wave_hands_out_five_and_learns_from_what_was_played(env, monkeypatch) -> None:
     from app.db import session_scope
     from app.library.owned import quiet

@@ -1,4 +1,5 @@
 import type {
+  AboutOut,
   AdminUserDetailOut,
   AdminUsersOut,
   AlbumCreateIn,
@@ -38,7 +39,12 @@ import type {
   MixSettingsIn,
   MixSettingsOut,
   MixTodayOut,
+  BackupOut,
+  BackupsOut,
+  LogOut,
+  NetworkOut,
   OkOut,
+  PasswordOut,
   PlayEventIn,
   PlayEventsOut,
   PlaylistAddIn,
@@ -60,6 +66,8 @@ import type {
   SearchHistoryOut,
   SearchTracksOut,
   SoulseekStatusOut,
+  SemanticOut,
+  SuggestOut,
   StarIn,
   StarOut,
   StarredOut,
@@ -74,9 +82,13 @@ import type {
   SmartNextIn,
   SmartOut,
   SmartStartIn,
+  StorageOut,
   WaveNextIn,
   WaveOut,
+  StatsOut,
   WaveStartIn,
+  NetStatusOut,
+  WaveScriptsOut
 } from './types';
 
 export class ApiError extends Error {
@@ -165,16 +177,60 @@ export async function request<T>(method: string, path: string, opts: RequestOpts
   return (await res.json()) as T;
 }
 
-// Short-lived cache for GET pages (back navigation feels instant).
+// Cache for GET pages (back navigation feels instant) and one request per path at a time.
 const cache = new Map<string, { at: number; data: unknown }>();
 const CACHE_TTL = 3 * 60 * 1000;
+/** A page older than the TTL is still shown at once (and refreshed in the background) until this age. */
+const CACHE_MAX = 30 * 60 * 1000;
+
+/** The request of a path in flight: two components asking for the same page share one answer. */
+const inflight = new Map<string, Promise<unknown>>();
+
+function fetchShared<T>(path: string): Promise<T> {
+  const running = inflight.get(path) as Promise<T> | undefined;
+  if (running) return running;
+  const p = request<T>('GET', path)
+    .then((data) => {
+      cache.set(path, { at: Date.now(), data });
+      return data;
+    })
+    .finally(() => inflight.delete(path));
+  inflight.set(path, p);
+  return p;
+}
+
+/** Rejects with AbortError when `signal` fires, but lets the shared request finish: its answer lands in the cache
+ * for the screen the user returns to, and a second caller of the same path still gets it. */
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(e);
+      },
+    );
+  });
+}
 
 export async function cachedGet<T>(path: string, signal?: AbortSignal, fresh = false): Promise<T> {
   const hit = cache.get(path);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_TTL) return hit.data as T;
-  const data = await request<T>('GET', path, { signal });
-  cache.set(path, { at: Date.now(), data });
-  return data;
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (!fresh && hit) {
+    if (age < CACHE_TTL) return hit.data as T;
+    if (age < CACHE_MAX) {
+      fetchShared(path).catch(() => undefined); // stale-while-revalidate: the fresh page is ready for the next visit
+      return hit.data as T;
+    }
+  }
+  return abortable(fetchShared(path), signal);
 }
 
 export function peekCache<T>(path: string): T | undefined {
@@ -257,14 +313,50 @@ export const api = {
   soulseekStatus: (search = false, signal?: AbortSignal) =>
     request<SoulseekStatusOut>('GET', withQuery('/api/system/soulseek', { search: search ? 'true' : undefined }), { signal }),
 
+  // «Ещё»: о приложении и диагностика
+  about: (signal?: AbortSignal) => request<AboutOut>('GET', '/api/system/about', { signal }),
+  log: (name: string, signal?: AbortSignal) => request<LogOut>('GET', `/api/system/logs/${enc(name)}`, { signal }),
+  diagnostics: async (signal?: AbortSignal): Promise<string> => {
+    const res = await fetch('/api/system/diagnostics', { credentials: 'include', signal });
+    if (!res.ok) throw new Error('Не удалось получить диагностику');
+    return res.text();
+  },
+
+  // «Ещё»: резервные копии базы
+  backups: (signal?: AbortSignal) => request<BackupsOut>('GET', '/api/system/backups', { signal }),
+  createBackup: () => request<BackupOut>('POST', '/api/system/backups'),
+  restoreBackup: (name: string) =>
+    request<{ ok: boolean; message: string; previous: string }>('POST', `/api/system/backups/${enc(name)}/restore`),
+
+  // «Ещё»: хранилище
+  storage: (signal?: AbortSignal) => request<StorageOut>('GET', '/api/system/storage', { signal }),
+  saveStorage: (body: { music_root?: string; folders?: string[] }) =>
+    request<StorageOut>('POST', '/api/system/storage', { json: body }),
+  rescan: () => request<{ ok: boolean; message: string }>('POST', '/api/system/library/rescan'),
+  restart: () => request<{ ok: boolean; message: string }>('POST', '/api/system/restart'),
+
+  // «Ещё»: с телефона (LAN-режим и удалённый адрес)
+  network: (signal?: AbortSignal) => request<NetworkOut>('GET', '/api/system/network', { signal }),
+  saveNetwork: (body: { lan?: boolean; public_url?: string }) =>
+    request<NetworkOut>('POST', '/api/system/network', { json: body }),
+  revealPassword: () => request<PasswordOut>('POST', '/api/system/network/password'),
+
   // search / catalog
-  search: (q: string, signal?: AbortSignal) => cachedGet<SearchOut>(withQuery('/api/search', { q }), signal),
+  // `scope=library` — офлайн-режим: только своя библиотека, без единого запроса к каталогу
+  search: (q: string, signal?: AbortSignal, scope?: 'library') =>
+    cachedGet<SearchOut>(withQuery('/api/search', { q, scope }), signal),
   searchHistory: (signal?: AbortSignal) => request<SearchHistoryOut>('GET', '/api/search/history', { signal }),
   rememberSearch: (query: string) => request<OkOut>('POST', '/api/search/history', { json: { query } }),
   clearSearchHistory: () => request<OkOut>('DELETE', '/api/search/history'),
   // more tracks of the same search, from `offset` (`SearchOut.tracks_next`, then `next_offset`)
   searchTracks: (q: string, offset: number, signal?: AbortSignal) =>
     cachedGet<SearchTracksOut>(withQuery('/api/search/tracks', { q, offset }), signal),
+  /** The field's dropdown: library titles, the user's own queries and cached catalog artists — no network on the Hub. */
+  suggest: (q: string, signal?: AbortSignal) =>
+    cachedGet<SuggestOut>(withQuery('/api/search/suggest', { q }), signal),
+  /** Songs of the library closest in meaning to the query (`embedder /text`); never fails, may be unavailable. */
+  semantic: (q: string, signal?: AbortSignal) =>
+    cachedGet<SemanticOut>(withQuery('/api/search/semantic', { q }), signal),
   /** `group`: only the regular sources, or only re-uploads by small channels (slower). */
   searchProviders: (q: string, signal?: AbortSignal, group?: 'sources' | 'reuploads') =>
     cachedGet<ProviderSearchOut>(withQuery('/api/search/providers', { q, group }), signal),
@@ -296,6 +388,9 @@ export const api = {
   retry: (id: number, body: RetryIn = {}) =>
     request<DownloadItemOut>('POST', `/api/downloads/items/${id}/retry`, { json: body }),
   cancel: (id: number) => request<DownloadItemOut>('POST', `/api/downloads/items/${id}/cancel`),
+  /** Убрать запись из списка (не «отменить»): у ненайденной песни нет ни файла, ни очереди. */
+  dismissDownload: (id: number) => request<{ removed: number; id: number }>('POST', `/api/downloads/items/${id}/dismiss`),
+  dismissDownloads: (ids: number[]) => request<{ removed: number; skipped: number }>('POST', '/api/downloads/dismiss', { json: { ids } }),
   clearDownloads: () => request<ClearOut>('POST', '/api/downloads/clear'),
 
   // library
@@ -330,6 +425,15 @@ export const api = {
   mix: (id: number, signal?: AbortSignal) => request<MixOut>('GET', `/api/mixes/${id}`, { signal }),
   mixSettings: (body: MixSettingsIn) => request<MixSettingsOut>('PUT', '/api/mixes/settings', { json: body }),
   rebuildMix: () => request<{ queued: boolean }>('POST', '/api/mixes/rebuild', { json: {} }),
+  statsSummary: (days: number, signal?: AbortSignal) =>
+    request<StatsOut>('GET', withQuery('/api/stats/summary', { days }), { signal }),
+  waveScripts: (signal?: AbortSignal) => request<WaveScriptsOut>('GET', '/api/wave/scripts', { signal }),
+  netStatus: (signal?: AbortSignal) => request<NetStatusOut>('GET', '/api/net/status', { signal }),
+  // /healthz без авторизации: нужен только список источников, которые Hub уже отложил
+  sourceHealth: (signal?: AbortSignal) =>
+    request<{ sources?: Record<string, string>; apk?: boolean }>('GET', '/healthz', { signal }),
+  netProxy: (proxy: string, hosts: string) =>
+    request<NetStatusOut>('POST', '/api/net/proxy', { json: { proxy, hosts } }),
   tasteOnboarding: (q?: string, signal?: AbortSignal) =>
     request<TasteOnboardingOut>('GET', withQuery('/api/taste/onboarding', { q }), { signal }),
   pickArtists: (artist_refs: string[]) => request<MixSettingsOut>('POST', '/api/taste/artists', { json: { artist_refs } }),

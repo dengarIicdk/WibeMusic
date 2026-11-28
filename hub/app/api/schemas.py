@@ -350,6 +350,29 @@ class SearchTracksOut(BaseModel):
     next_offset: int | None = None  # None — the end of the results
 
 
+class SemanticOut(BaseModel):
+    """`/api/search/semantic`: songs of the library closest in meaning to the query.
+
+    `available` is false when the embedder is not configured or did not answer — a search never fails because of it, and
+    `reason` says which of the two happened (the tab shows it as is)."""
+
+    tracks: list[LibTrackOut] = []
+    available: bool = False
+    reason: str | None = None
+
+
+class SuggestItem(BaseModel):
+    """One line of the search field's dropdown. `text` fills the query; `ref` is the catalog artist to open, if any."""
+
+    kind: Literal["library", "history", "artist"]
+    text: str
+    ref: str | None = None
+
+
+class SuggestOut(BaseModel):
+    items: list[SuggestItem] = []
+
+
 class ProviderSearchOut(BaseModel):
     candidates: list[Candidate] = []
     errors: list[str] = []
@@ -458,6 +481,12 @@ class DownloadItemOut(BaseModel):
 class RetryIn(BaseModel):
     candidate_index: int | None = None
     url: str | None = None  # hitmoz/hitmos.fm song page or a YouTube link
+
+
+class DismissIn(BaseModel):
+    """Что убрать из списка загрузок (`POST /api/downloads/dismiss`): ненайденное не должно там жить."""
+
+    ids: list[int] = []
 
 
 # --- uploads -----------------------------------------------------------------------------
@@ -765,6 +794,10 @@ class HealthOut(BaseModel):
     providers: dict[str, Any] = Field(default_factory=dict)
     version: str = "0.1.0"
     today: date | None = None
+    # состояние источников: {"hitmoz": "down"} — True значит «не отвечает, ушёл в конец очереди» (services.DOWN_S)
+    sources: dict[str, str] = Field(default_factory=dict)
+    # есть ли в сборке Android-клиент (`static/app/latest.apk`): ссылка не должна вести на 404
+    apk: bool = False
     # id of the PWA build the Hub serves (index.html <meta name="hm-build">); pages compare it with their own
     web_build: str | None = None
     capabilities: list[str] = ["typed_favorites_v1", "favorite_compensation_chains_v1", "catalog_favorite_download_v1",
@@ -951,6 +984,52 @@ class MixRebuildIn(BaseModel):
     user_id: int | None = None  # admin: another user's mix; default — one's own
 
 
+class StatsRow(BaseModel):
+    title: str
+    subtitle: str | None = None
+    plays: int = 0
+
+
+class StatsOut(BaseModel):
+    """«Итоги» пользователя за период (только его события)."""
+
+    days: int
+    started: int
+    finished: int
+    skipped: int
+    liked: int
+    active_days: int
+    minutes: int
+    skip_rate: float
+    top_artists: list[StatsRow] = []
+    top_tracks: list[StatsRow] = []
+    top_albums: list[StatsRow] = []
+    on_repeat: StatsRow | None = None
+    contexts: list[StatsRow] = []
+
+
+class WaveScriptsOut(BaseModel):
+    """Песни библиотеки по алфавитам названий."""
+
+    counts: dict[str, int] = {}
+    total: int = 0
+
+
+class NetProxyIn(BaseModel):
+    """Прокси из приложения: пустая строка — прямое подключение."""
+
+    proxy: str = ""
+    hosts: str = ""
+
+
+class NetStatusOut(BaseModel):
+    proxy: str
+    hosts: list[str] = []
+    from_app: bool = False
+    verdict: str
+    probes: list[dict]
+
+
 class TasteOnboardingOut(BaseModel):
     needed: bool  # no history and no picked artists: the mix can't be made yet
     selected: list[dict[str, Any]] = []  # [{ref, name}]
@@ -990,6 +1069,8 @@ class WaveStartIn(BaseModel):
     origin: str | None = Field(default=None, max_length=32, pattern=ORIGIN_PATTERN)
     client: str | None = Field(default=None, min_length=1, max_length=32)
     restart_of: str | None = Field(default=None, max_length=32)
+    # офлайн-режим приложения: только скачанное/библиотечное, ни одного запроса к сети
+    only_library: bool = False
 
 
 class WaveNextIn(BaseModel):

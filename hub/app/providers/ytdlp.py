@@ -482,7 +482,7 @@ class YtdlpProvider:
         }
         if self._youtube:
             opts.update({
-                "extractor_args": {"youtube": {"player_client": ["mweb"]}},
+                "extractor_args": {},
                 "retries": 1,
                 "fragment_retries": 1,
                 "extractor_retries": 1,
@@ -490,7 +490,15 @@ class YtdlpProvider:
                 "sleep_interval_requests": self.cfg.sleep_requests_s,
                 "sleep_interval": self.cfg.sleep_downloads_s,
             })
-            if base_url := os.environ.get("YTDLP_POT_BASE_URL"):
+            # Which YouTube client a request pretends to be. With a PO-token provider `mweb` gives audio-only streams
+            # (cheap, no video track). Without one — the desktop install bundles no provider — `mweb` has no formats
+            # at all and every video fails to open, so yt-dlp's own choice is used. `YTDLP_PLAYER_CLIENTS=tv,web`
+            # pins a list on purpose, provider or not.
+            base_url = os.environ.get("YTDLP_POT_BASE_URL")
+            clients = [c.strip() for c in os.environ.get("YTDLP_PLAYER_CLIENTS", "").split(",") if c.strip()]
+            if clients or base_url:
+                opts["extractor_args"]["youtube"] = {"player_client": clients or ["mweb"]}
+            if base_url:
                 opts["extractor_args"]["youtubepot-bgutilhttp"] = {"base_url": [base_url]}
         if self._proxy:
             opts["proxy"] = self._proxy

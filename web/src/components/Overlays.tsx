@@ -14,8 +14,8 @@ export function Overlays() {
           <div
             key={t.id}
             className={cx(
-              'anim-up pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl px-4 py-3 text-sm shadow-xl',
-              t.kind === 'error' ? 'bg-[#3a1715] text-[#ffd9d6]' : t.kind === 'success' ? 'bg-[#123321] text-[#c8f7d8]' : 'bg-[#2a2a2a] text-fg',
+              'anim-up pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-xl px-4 py-3 text-sm shadow-float',
+              t.kind === 'error' ? 'bg-danger/15 text-danger' : t.kind === 'success' ? 'bg-success/15 text-success' : 'bg-raised text-fg',
             )}
             role={t.kind === 'error' ? 'alert' : 'status'}
           >

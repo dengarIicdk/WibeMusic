@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, errorMessage, isAbort, peekCache, withQuery } from '../api/client';
-import type { Candidate, LibTrackOut, ProviderSearchOut, SearchOut, SearchTracksOut, TrackOut } from '../api/types';
+import type { Candidate, LibTrackOut, ProviderSearchOut, SearchOut, SearchTracksOut, SuggestItem, TrackOut } from '../api/types';
 import { ArtistBubble, ReleaseCard, TrackRow, listenTrack } from '../components/catalog';
 import { ChartsRow } from '../components/Charts';
 import { TrackMenuButton } from '../components/TrackMenu';
@@ -14,20 +14,39 @@ import { useHubEvent } from '../lib/events';
 import { fmtDuration } from '../lib/format';
 import { useAsync, useDebounced, useRememberScrollX, type AsyncState } from '../lib/hooks';
 import { extendQueue, markQueued, useListen } from '../lib/listen';
+import { useNetMode } from '../lib/netmode';
+import { semanticSearchSupported } from '../lib/capabilities';
 import { canPlay, canPlayAll, playList } from '../lib/player';
 import { Link, navigate } from '../lib/router';
 import { MixCard } from './Mix';
 
-export type SearchTab = 'catalog' | 'files' | 'reuploads';
+export type SearchTab = 'catalog' | 'files' | 'reuploads' | 'semantic';
 
-export const searchTab = (v: string | null): SearchTab => (v === 'files' || v === 'reuploads' ? v : 'catalog');
+/** How long the field must stay untouched for the query to go into the history by itself. */
+const HISTORY_IDLE_MS = 2000;
+
+export const searchTab = (v: string | null): SearchTab =>
+  v === 'files' || v === 'reuploads' || v === 'semantic' ? v : 'catalog';
 
 export function SearchPage({ initialQuery, initialTab }: { initialQuery: string; initialTab: SearchTab }) {
   const [q, setQ] = useState(initialQuery);
   const [tab, setTab] = useState<SearchTab>(initialTab);
-  const dq = useDebounced(q.trim(), 400);
+  // поиск по смыслу существует только там, где Hub сообщил `semantic_search_v1`: без этого вкладки нет.
+  // `null` — ещё не спросили: иначе переход по ссылке на «Смысл» успевал бы свалиться в «Каталог»
+  const [canSemantic, setCanSemantic] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void semanticSearchSupported().then((ok) => { if (alive) setCanSemantic(ok); });
+    return () => { alive = false; };
+  }, []);
+  const dq = useDebounced(q.trim(), 250);
   const inputRef = useRef<HTMLInputElement>(null);
   const [historyError, setHistoryError] = useState<string>();
+  // the dropdown under the field: open while typing, with a keyboard-chosen line
+  const [dropped, setDropped] = useState(false);
+  const [active, setActive] = useState(-1);
+  // how many files the sources have for the query, once a tab has asked them (no request of its own)
+  const [filesCount, setFilesCount] = useState<number | null>(null);
 
   // Keep the query in the URL so "back" from an artist/album restores the results.
   useEffect(() => {
@@ -35,22 +54,63 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
     if (window.location.hash !== '#' + target) navigate(target, { replace: true });
   }, [dq, tab]);
 
-  // Record the query even if its search results are already cached. Tabs share one history.
-  useEffect(() => {
-    if (dq.length < 2) return;
-    let active = true;
-    api.rememberSearch(dq).then(
-      () => { if (active) setHistoryError(undefined); },
-      (e) => { if (active) setHistoryError(`Не удалось сохранить запрос в истории. ${errorMessage(e)}`); },
+  // The history keeps the queries the user settled on, not every pause while typing: an explicit Enter/blur (and the
+  // blur of opening a result) records at once, and leaving the field alone for HISTORY_IDLE_MS does it by itself.
+  // The search itself runs on the shorter debounce above.
+  const remembered = useRef<string | null>(null);
+  const remember = useCallback((raw: string) => {
+    const v = raw.trim();
+    if (v.length < 2 || remembered.current === v) return;
+    remembered.current = v;
+    api.rememberSearch(v).then(
+      () => setHistoryError(undefined),
+      (e) => setHistoryError(`Не удалось сохранить запрос в истории. ${errorMessage(e)}`),
     );
-    return () => { active = false; };
-  }, [dq]);
+  }, []);
+  useEffect(() => {
+    if (q.trim().length < 2) return;
+    const t = window.setTimeout(() => remember(q), HISTORY_IDLE_MS);
+    return () => window.clearTimeout(t);
+  }, [q, remember]);
+  // leaving the screen (a result opened, a tab switched) counts as settling on the query too
+  const latest = useRef(q);
+  latest.current = q;
+  useEffect(() => () => remember(latest.current), [remember]);
+
+  // Suggestions come from the Hub's own data only (library titles, past queries, cached artists): no network, so they
+  // are cheap enough for every keystroke. The answer is tagged with its query, so a slower one never overwrites a newer.
+  useEffect(() => setFilesCount(null), [dq]);
+  const suggestionQuery = q.trim().length >= 2 ? dq : '';
+  const sugg = useAsync(
+    (s) => api.suggest(suggestionQuery, s).then((out) => ({ q: suggestionQuery, out })),
+    [suggestionQuery],
+    suggestionQuery.length > 0,
+  );
+  const items: SuggestItem[] = sugg.data?.q === suggestionQuery ? sugg.data.out.items : [];
+  const listOpen = dropped && items.length > 0;
+  useEffect(() => setActive(-1), [suggestionQuery]);
+
+  const pick = (item: SuggestItem) => {
+    setDropped(false);
+    setActive(-1);
+    remember(item.text);
+    if (item.kind === 'artist' && item.ref) {
+      navigate(`/artist/${encodeURIComponent(item.ref)}`);
+      return;
+    }
+    setQ(item.text);
+    inputRef.current?.focus();
+  };
 
   // External navigation to /search?q=… (links, tab bar) replaces the query.
   useEffect(() => {
     setQ((cur) => (cur.trim() === initialQuery ? cur : initialQuery));
   }, [initialQuery]);
   useEffect(() => setTab(initialTab), [initialTab]);
+  // пришли по ссылке на «Смысл», а сервер этого не умеет — показываем каталог, а не пустоту
+  useEffect(() => {
+    if (tab === 'semantic' && canSemantic === false) setTab('catalog');
+  }, [tab, canSemantic]);
 
   useEffect(() => {
     if (!initialQuery) inputRef.current?.focus();
@@ -71,9 +131,43 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
             className="input h-12 rounded-full pl-11 pr-11"
             placeholder="Исполнитель, альбом или трек"
             aria-label="Поиск"
+            role="combobox"
+            aria-expanded={listOpen}
+            aria-controls="search-suggestions"
+            aria-autocomplete="list"
+            aria-activedescendant={listOpen && active >= 0 ? `suggestion-${active}` : undefined}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setDropped(true);
+            }}
+            onFocus={() => setDropped(true)}
+            onBlur={() => {
+              setDropped(false);
+              setActive(-1);
+              remember(q);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                if (listOpen && active >= 0) {
+                  e.preventDefault();
+                  pick(items[active]);
+                  return;
+                }
+                (e.target as HTMLInputElement).blur();
+              } else if (e.key === 'ArrowDown' && items.length) {
+                e.preventDefault();
+                setDropped(true);
+                setActive((i) => (i + 1) % items.length);
+              } else if (e.key === 'ArrowUp' && items.length) {
+                e.preventDefault();
+                setDropped(true);
+                setActive((i) => (i - 1 + items.length) % items.length);
+              } else if (e.key === 'Escape') {
+                setDropped(false);
+                setActive(-1);
+              }
+            }}
           />
           {q && (
             <IconButton
@@ -82,11 +176,41 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
               className="absolute right-0.5 top-1/2 -translate-y-1/2 text-muted"
               onClick={() => {
                 setQ('');
+                setDropped(false);
                 inputRef.current?.focus();
               }}
             />
           )}
         </div>
+        {listOpen && (
+          <ul
+            id="search-suggestions"
+            role="listbox"
+            aria-label="Подсказки поиска"
+            className="absolute inset-x-4 z-30 mt-1 max-h-80 overflow-y-auto rounded-xl border border-line/60 bg-raised py-1 shadow-xl"
+          >
+            {items.map((item, i) => (
+              <li
+                key={`${item.kind}:${item.text}`}
+                id={`suggestion-${i}`}
+                role="option"
+                aria-selected={i === active}
+                className={cx('flex min-h-11 cursor-pointer items-center gap-3 px-4 text-left', i === active && 'bg-fg/10')}
+                // a mousedown on a line must not blur the field (the click picks the line, not the background)
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => pick(item)}
+              >
+                <Icon
+                  name={item.kind === 'artist' ? 'user' : item.kind === 'history' ? 'history' : 'note'}
+                  size={16}
+                  className="shrink-0 text-dim"
+                />
+                <span className="truncate text-[15px]">{highlight(item.text, q.trim())}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="mt-3">
           <Segmented<SearchTab>
             label="Где искать"
@@ -94,8 +218,9 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
             onChange={setTab}
             options={[
               { value: 'catalog', label: 'Каталог' },
-              { value: 'files', label: 'Файлы' },
+              { value: 'files', label: filesCount == null ? 'Файлы' : `Файлы (${filesCount})` },
               { value: 'reuploads', label: 'Без цензуры' },
+              ...(canSemantic ? [{ value: 'semantic' as const, label: 'Смысл' }] : []),
             ]}
           />
         </div>
@@ -110,9 +235,11 @@ export function SearchPage({ initialQuery, initialTab }: { initialQuery: string;
           <RecentSearches onPick={setQ} />
         </>
       ) : tab === 'catalog' ? (
-        <CatalogResults q={dq} />
+        <CatalogResults q={dq} onFiles={setFilesCount} />
       ) : tab === 'files' ? (
         <ProviderResults q={dq} />
+      ) : tab === 'semantic' ? (
+        <SemanticResults q={dq} onExample={setQ} />
       ) : (
         <ReuploadResults q={dq} />
       )}
@@ -286,9 +413,11 @@ function useMoreTracks(q: string, first: SearchOut | undefined) {
   return { tracks, trigger, sentinel, loading: cur.loading, failed: cur.failed, loadMore };
 }
 
-function CatalogResults({ q }: { q: string }) {
-  const res = useAsync((s) => api.search(q, s).then((out) => ({ q, out })), [q]);
-  const fresh = res.data?.q === q ? res.data.out : peekCache<SearchOut>(withQuery('/api/search', { q }));
+function CatalogResults({ q, onFiles }: { q: string; onFiles: (n: number) => void }) {
+  const [mode] = useNetMode();
+  const scope = mode === 'offline' ? 'library' as const : undefined;
+  const res = useAsync((s) => api.search(q, s, scope).then((out) => ({ q, out })), [q, mode]);
+  const fresh = res.data?.q === q ? res.data.out : peekCache<SearchOut>(withQuery('/api/search', { q, scope }));
   // while a new search loads, the results of the previous one stay on screen
   const [dataQ, data] = fresh ? [q, fresh] : res.data ? [res.data.q, res.data.out] : [q, undefined];
   const more = useMoreTracks(dataQ, data);
@@ -300,12 +429,22 @@ function CatalogResults({ q }: { q: string }) {
   const empty = !data.library.length && !data.artists.length && !data.albums.length && !data.tracks.length;
   return (
     <div className="pb-4">
+      {mode === 'offline' && (
+        <div className="px-4 pt-2">
+          <Notice kind="info">Оффлайн: ищем только в вашей библиотеке. Новое из интернета — в «Ещё» → «Режим».</Notice>
+        </div>
+      )}
       {data.errors.length > 0 && (
         <div className="px-4 pt-2">
           <Notice>{data.errors.join('. ')}</Notice>
         </div>
       )}
-      {empty && <Empty icon="search" title="Ничего не найдено" text="Попробуйте другое написание или поищите среди файлов в источниках." />}
+      {empty && (
+        <>
+          <Empty icon="search" title="В каталоге пусто" text="Ищем в файлах источников — их можно послушать и скачать." />
+          <ProviderResults q={q} onCount={onFiles} />
+        </>
+      )}
 
       {data.library.length > 0 && (
         <section aria-label="В библиотеке">
@@ -368,6 +507,61 @@ function CatalogResults({ q }: { q: string }) {
   );
 }
 
+/** What a query by meaning can look like — the words are not in any tag, that is the point. */
+const SEMANTIC_PROMPTS = ['грустное и медленное', 'как под дождём', 'энергичное для тренировки'];
+
+function SemanticExamples({ onPick }: { onPick: (text: string) => void }) {
+  return (
+    <div className="flex flex-wrap gap-2 px-4 pt-1">
+      {SEMANTIC_PROMPTS.map((p) => (
+        <button
+          key={p}
+          type="button"
+          className="min-h-9 rounded-full bg-fg/8 px-3 text-[13px] text-fg/80 hover:bg-fg/14"
+          onClick={() => onPick(p)}
+        >
+          {p}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Songs of the library closest in meaning to the query; the model answering is not required for the tab to work. */
+function SemanticResults({ q, onExample }: { q: string; onExample: (text: string) => void }) {
+  const res = useAsync((s) => api.semantic(q, s), [q]);
+  if (res.loading && !res.data) return <SkeletonRows n={4} />;
+  if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
+  const out = res.data;
+  const tracks = out?.tracks ?? [];
+  if (out && !out.available) {
+    return (
+      <div>
+        <div className="px-4 pb-3"><Notice>{out.reason ?? 'Семантический поиск недоступен'}</Notice></div>
+        <div className="px-4 pb-2 text-sm text-dim">Пока можно спросить иначе:</div>
+        <SemanticExamples onPick={onExample} />
+      </div>
+    );
+  }
+  if (!tracks.length) {
+    return (
+      <div>
+        <Empty icon="note" title="Похожего не нашлось" text={out?.reason ?? 'Модель не нашла песен вашей библиотеки, близких к запросу.'} />
+        <SemanticExamples onPick={onExample} />
+      </div>
+    );
+  }
+  return (
+    <section aria-label="Ближе всего по смыслу">
+      <SectionTitle>Ближе всего по смыслу</SectionTitle>
+      {tracks.map((t) => (
+        <LibraryTrackRow key={t.id} t={t}
+          onPlay={canPlay() && t.nd_song_id ? () => playList(tracks, (x) => x.nd_song_id, t) : undefined} />
+      ))}
+    </section>
+  );
+}
+
 function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void }) {
   const inner = (
     <>
@@ -399,12 +593,17 @@ function LibraryTrackRow({ t, onPlay }: { t: LibTrackOut; onPlay?: () => void })
 }
 
 /** Raw files from the regular sources. */
-function ProviderResults({ q }: { q: string }) {
-  const res = useAsync<ProviderSearchOut>((s) => api.searchProviders(q, s, 'sources'), [q]);
+function ProviderResults({ q, onCount }: { q: string; onCount?: (n: number) => void }) {
+  const res = useAsync((s) => api.searchProviders(q, s, 'sources').then((out) => ({ q, out })), [q]);
+  const data = res.data?.q === q ? res.data.out : undefined;
+  useEffect(() => {
+    if (data && onCount) onCount(data.candidates.length);
+  }, [data, onCount]);
+
   return (
     <div className="pb-4">
       <p className="px-4 pt-1 text-xs text-muted">Сырые файлы из hitmoz, hitmos.fm и YouTube. Выберите конкретный файл, если автоматический выбор не подходит; ▷ — послушать его до скачивания.</p>
-      <FileResults res={res} skeleton={6} empty={<Empty icon="search" title="Файлы не найдены" />} />
+      <FileResults res={res} data={data} skeleton={6} empty={<Empty icon="search" title="Файлы не найдены" />} />
     </div>
   );
 }
@@ -417,12 +616,17 @@ function ReuploadResults({ q }: { q: string }) {
       <p className="px-4 pt-1 text-xs text-muted">
         Копии с маленьких каналов YouTube и SoundCloud: там выкладывают треки, которые после закона 2026 года отредактировали в официальных версиях. Перед скачиванием их можно послушать.
       </p>
-      <FileResults res={res} skeleton={4} empty={<Empty icon="search" title="Перезаливов не нашлось" />} />
+      <FileResults res={res} data={res.data} skeleton={4} empty={<Empty icon="search" title="Перезаливов не нашлось" />} />
     </div>
   );
 }
 
-function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchOut>; skeleton: number; empty: ReactNode }) {
+function FileResults({ res, data, skeleton, empty }: {
+  res: Pick<AsyncState<ProviderSearchOut>, 'loading' | 'error' | 'reload'>;
+  data: ProviderSearchOut | undefined;
+  skeleton: number;
+  empty: ReactNode;
+}) {
   const [queued, setQueued] = useState<Record<string, 'busy' | 'done'>>({});
 
   const download = async (c: Candidate) => {
@@ -440,7 +644,6 @@ function FileResults({ res, skeleton, empty }: { res: AsyncState<ProviderSearchO
 
   if (res.loading) return <SkeletonRows n={skeleton} />;
   if (res.error) return <ErrorState text={res.error} onRetry={() => res.reload()} />;
-  const data = res.data;
   if (!data) return null;
   return (
     <>
@@ -477,5 +680,19 @@ function FileAction({ c, st, onDownload }: { c: Candidate; st?: 'busy' | 'done';
     <Button small icon="download" busy={st === 'busy'} onClick={onDownload}>
       Скачать этот файл
     </Button>
+  );
+}
+
+/** The matched part of a suggestion, wrapped in <mark>: the field's text, found case-insensitively from the start. */
+function highlight(text: string, query: string): ReactNode {
+  if (!query) return text;
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="bg-transparent font-semibold text-accent">{text.slice(at, at + query.length)}</mark>
+      {text.slice(at + query.length)}
+    </>
   );
 }

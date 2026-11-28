@@ -4,17 +4,22 @@ sources:
   # Order of providers for downloads and listening. "ru" is used when artist/title contains Cyrillic, the user asked
   # for ru, or the release is a CIS one. Official YouTube Music copies of Russian tracks are often edited since the
   # 2026 law, so for them YouTube comes last: SoundCloud and re-uploads by small channels go first.
-  ru: [hitmoz, hitmos_fm, soundcloud, yt_reupload, ytdlp]
+  # Free catalogs (audius, archive, jamendo) go last: they need no scraping, so they still answer when the
+  # scrapers are down or blocked — and they add their files to the Files tab of the search.
+  ru: [hitmoz, hitmos_fm, soundcloud, yt_reupload, ytdlp, audius, archive, jamendo]
   # hitmoz first: a YouTube file opens only after the ad before the video (seconds of waiting)
-  default: [hitmoz, ytdlp]
+  default: [hitmoz, ytdlp, audius, archive, jamendo]
   # A source's files uploaded on or after the date aren't taken by downloads and listening (the Files tab shows them).
   uploaded_before: {soundcloud: 2026-05-01}
   # Full-file fallback after regular sources fail (e.g. YouTube asks to sign in). Downloads and playback;
   # the same artist/title/version, duration and post-download checks apply. [] disables it.
-  download_fallback: [soundcloud]
+  download_fallback: [soundcloud, audius, archive, jamendo]
   # Re-uploads by small channels (YouTube, SoundCloud). An explicit Russian track takes one, titled "(без цензуры)"
   # or uploaded before 2026-03-01, when the sources above have no copy known to be uncensored.
   reuploads: [yt_reupload, soundcloud]
+  # Not asked at all: SoundCloud answers by timeout in Russia and its songs do not play, so the desktop build
+  # blocks it instead of paying seconds per track and finding nothing. Remove it to turn SoundCloud back on.
+  blocked: [soundcloud]
 
 hitmoz:
   # First healthy domain wins; the current host is re-detected via <link rel=canonical>.
@@ -48,6 +53,20 @@ ytdlp:
   sleep_requests_s: 1.0
   sleep_downloads_s: 5.0
   refusal_cooldown_s: 900
+
+# Free catalogs without a key. Empty results are normal: they hold independent and public-domain music only.
+audius:
+  api_url: https://api.audius.co  # returns the list of healthy discovery hosts
+  app_name: WibeMusic
+  rate_per_sec: 1.0
+
+archive:
+  rate_per_sec: 0.5  # one request per two seconds at most, the Archive asks for that
+  max_items: 8
+
+# Jamendo needs a free personal key: https://devportal.jamendo.com — without client_id the source stays off.
+jamendo:
+  client_id: ""
 
 matching:
   artist_min_ratio: 0.90
@@ -88,3 +107,10 @@ mixes:
 
 analytics:
   exclude_users: []  # Hub user names left out of the admin's totals and taste matrix (a QA account)
+
+# Сеть и ускорение (меняется из приложения: «Ещё» → «Сеть и ускорение»).
+# В РФ часть источников отвечает секундами: прокси/VPN здесь пускает через себя каталог, радио и файлы.
+# Пустой proxy — прямое подключение. proxy_hosts: "*" — все, иначе домены через запятую.
+net:
+  proxy: ""
+  proxy_hosts: "*"

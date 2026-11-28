@@ -302,7 +302,7 @@ export function NdArtistPage({ id }: { id: string }) {
           )
         }
       />
-      <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3 lg:[grid-template-columns:repeat(auto-fill,minmax(150px,1fr))]">
         {albums.map((a) => (
           <NdAlbumCard key={a.id} album={a} showArtist={false} />
         ))}
@@ -375,7 +375,7 @@ export function NdAlbumsPage() {
         <ErrorState text={first.error} onRetry={() => first.reload()} />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-4 px-4 pb-4 sm:grid-cols-3 lg:[grid-template-columns:repeat(auto-fill,minmax(150px,1fr))]">
             {all.map((a) => (
               <NdAlbumCard key={a.id} album={a} />
             ))}

@@ -155,8 +155,21 @@ async def get_cover(album_id: int, size: int | None = Query(None, ge=32, le=1000
     if data is None:
         raise HTTPException(404, "Нет обложки")
     if size:
-        data = await asyncio.to_thread(_resize, data, size)
+        # covers are requested over and over at the same sizes (lists, rows): keep the resized JPEGs warm
+        mtime = p.stat().st_mtime if p.is_file() else 0.0
+        key = (a.id, size, mtime)
+        cached = _cover_cache.get(key)
+        if cached is None:
+            cached = await asyncio.to_thread(_resize, data, size)
+            if len(_cover_cache) >= _COVER_CACHE_MAX:
+                _cover_cache.pop(next(iter(_cover_cache)))  # FIFO: enough for a browsing session
+            _cover_cache[key] = cached
+        data = cached
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+_COVER_CACHE_MAX = 128
+_cover_cache: dict[tuple[int, int, float], bytes] = {}
 
 
 def _resize(data: bytes, size: int) -> bytes:

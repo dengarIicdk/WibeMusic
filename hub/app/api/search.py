@@ -4,25 +4,39 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Iterable
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import delete, or_, select
+from rapidfuzz import fuzz
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import listen
 from app.api.library import track_out
-from app.api.schemas import ProviderSearchOut, SearchHistoryIn, SearchHistoryOut, SearchOut, SearchTracksOut
+from app.api.schemas import (
+    ProviderSearchOut,
+    SearchHistoryIn,
+    SearchHistoryOut,
+    SearchOut,
+    SearchTracksOut,
+    SemanticOut,
+    SuggestItem,
+    SuggestOut,
+)
 from app.auth import current_user
 from app.catalog.models import CatalogTrack, SearchResults
 from app.config import get_settings
 from app.db import get_session
 from app.events import bus
 from app.library.owned import annotate_albums, annotate_tracks
-from app.matching.normalize import has_cyrillic, normalize_title
+from app.matching.normalize import has_cyrillic
 from app.matching.select import rank_candidates
-from app.models import SearchHistory, Track, User, utcnow
+from app.mixes import embedder
+from app.models import CatalogCache, SearchHistory, Track, User, utcnow
 from app.providers.base import TrackQuery
 from app.services import svc
 
@@ -32,6 +46,14 @@ router = APIRouter(prefix="/api/search", tags=["search"])
 ROW_LIMIT = 12  # artists and albums: one horizontal row each
 TRACK_PAGE = 25  # tracks: the first page, then more as the list is scrolled (GET /api/search/tracks)
 HISTORY_LIMIT = 30
+SUGGEST_LIMIT = 8  # the dropdown's lines
+SUGGEST_ARTISTS = 24  # recently cached Deezer artist searches looked at for names starting with the query
+SEMANTIC_TIMEOUT = 1.5  # a search never waits longer for the model than this: it says "нет ответа" instead
+SEMANTIC_LIMIT = 20
+SEMANTIC_OVERFETCH = 3  # ask the model for more keys than needed: some songs may lag behind the library
+SQL_LIMIT = 200  # rows the fast LIKE query may return before ranking
+SCAN_LIMIT = 3000  # rows the fuzzy fallback (typos only, when FTS5 matched nothing) may read
+TYPO_SCORE = 80  # WRatio from which a candidate of the fallback counts as a match despite a typo
 
 
 def _recent_queries(user_id: int):
@@ -77,58 +99,249 @@ async def clear_search_history(user: User = Depends(current_user),
     return {"ok": True}
 
 
-async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track]:
+@router.get("/suggest", response_model=SuggestOut)
+async def suggest(response: Response, q: str = Query(min_length=1), user: User = Depends(current_user),
+                  s: AsyncSession = Depends(get_session, scope="function")):
+    """The search field's dropdown: what is already known, without a single network request.
+
+    Three sources, in this order: tracks of the library whose title or artist starts with the query (the FTS5 index),
+    the user's own past queries, and artist names from Deezer answers that are already in `catalog_cache`. The field
+    stays responsive while typing, so this has to cost milliseconds — it is asked for on every keystroke."""
+    response.headers["Cache-Control"] = "private, max-age=30"
+    q = q.strip()
+    items: list[SuggestItem] = []
+    seen: set[str] = set()
+    nq = q.casefold()
+
+    def add(kind: str, text: str, ref: str | None = None) -> None:
+        key = text.casefold()
+        if not text or key in seen or len(items) >= SUGGEST_LIMIT:
+            return
+        seen.add(key)
+        items.append(SuggestItem(kind=kind, text=text, ref=ref))  # type: ignore[arg-type]
+
+    match = _fts_match(q)
+    if match and len(items) < SUGGEST_LIMIT:
+        try:
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT t.title, t.artist FROM tracks_fts f JOIN tracks t ON t.id = f.rowid "
+                        "WHERE tracks_fts MATCH :m ORDER BY bm25(tracks_fts) LIMIT :n"
+                    ),
+                    {"m": match, "n": SUGGEST_LIMIT},
+                )
+            ).all()
+        except OperationalError:  # no FTS5 / not migrated yet: the history and the catalog cache still answer
+            rows = []
+        for title, _artist in rows:
+            add("library", title)
+
+    if len(items) < SUGGEST_LIMIT:
+        for row in (await s.execute(_recent_queries(user.id))).scalars():
+            if row.query.casefold().startswith(nq):
+                add("history", row.query)
+
+    if len(items) < SUGGEST_LIMIT:
+        for payload in (
+            await s.execute(
+                select(CatalogCache.payload_json)
+                .where(CatalogCache.key.like("dz:search:artist:%"))
+                .order_by(CatalogCache.fetched_at.desc())
+                .limit(SUGGEST_ARTISTS)
+            )
+        ).scalars():
+            for artist in (payload or {}).get("v") or []:
+                name = artist.get("name") if isinstance(artist, dict) else None
+                if name and name.casefold().startswith(nq):
+                    add("artist", name, artist.get("ref"))
+            if len(items) >= SUGGEST_LIMIT:
+                break
+
+    return SuggestOut(items=items)
+
+
+def _like_score(track: Track, nq: str) -> float:
+    """Higher is better: the title itself, then its prefix, then the artist, then anything else that matched."""
+    title = track.title.casefold()
+    artist = track.artist.casefold()
+    if title == nq:
+        return 100.0
+    if title.startswith(nq):
+        return 90.0
+    if nq in title:
+        return 80.0
+    if artist == nq:
+        return 70.0
+    if nq in artist:
+        return 60.0
+    return 50.0
+
+
+def _rank(rows: Iterable[Track], nq: str, limit: int) -> list[Track]:
+    scored = sorted(((_like_score(t, nq), t) for t in rows), key=lambda st: (-st[0], st[1].id))
+    return [t for _, t in scored[:limit]]
+
+
+_FTS_WORD_RE = re.compile(r"[\w]+", re.UNICODE)
+
+
+def _fts_match(q: str) -> str:
+    """The FTS5 expression: every word quoted (so `-`, `*`, `OR` and the like of the query are just text), the last
+    one a prefix — a half-typed word already finds its tracks."""
+    words = _FTS_WORD_RE.findall(q)
+    if not words:
+        return ""
+    return " ".join([*(f'"{w}"' for w in words[:-1]), f'"{words[-1]}"*'])
+
+
+async def _fts_search(s: AsyncSession, q: str, limit: int) -> list[Track] | None:
+    """Tracks by relevance (`bm25`, case folded for every script), most relevant first.
+
+    Returns None when this SQLite has no FTS5 or the index is absent (a DB that has not been migrated): the caller
+    then uses the plain queries. An empty list means FTS5 worked and nothing matched."""
+    match = _fts_match(q)
+    if not match:
+        return None
+    try:
+        ids = (
+            await s.execute(
+                text("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH :m ORDER BY bm25(tracks_fts) LIMIT :n"),
+                {"m": match, "n": limit},
+            )
+        ).scalars().all()
+    except OperationalError as e:  # no such table/module: keep searching without the index
+        log.debug("tracks_fts is unavailable: %r", e)
+        return None
+    if not ids:
+        return []
+    rows = (await s.execute(select(Track).where(Track.id.in_(ids)))).scalars().all()
+    order = {tid: i for i, tid in enumerate(ids)}
+    return sorted(rows, key=lambda t: order.get(t.id, len(order)))
+
+
+async def _scan_search(s: AsyncSession, q: str, limit: int) -> list[Track]:
+    """No FTS5, or it matched nothing: a bounded LIKE (mid-word matches) and one bounded fuzzy pass (typos)."""
+    nq = " ".join(q.casefold().split())
     like = f"%{q}%"
     rows = (
         await s.execute(
             select(Track)
             .where(or_(Track.title.ilike(like), Track.artist.ilike(like), Track.album.ilike(like)))
-            .limit(limit)
+            .limit(SQL_LIMIT)
         )
     ).scalars().all()
     if rows:
-        return list(rows)
-    # SQLite LIKE is case-insensitive only for ASCII: fall back to normalized matching in Python
-    nq = normalize_title(q).text
+        return _rank(rows, nq, limit)
     if not nq:
         return []
-    out = []
-    for t in (await s.execute(select(Track))).scalars():
-        hay = normalize_title(f"{t.artist} {t.title} {t.album or ''}").text
-        if all(w in hay for w in nq.split()):
-            out.append(t)
-            if len(out) >= limit:
-                break
-    return out
+    words = nq.split()
+    found: list[int] = []
+    cols = select(Track.id, Track.artist, Track.title, Track.album).order_by(Track.id).limit(SCAN_LIMIT)
+    for tid, artist, title, album in (await s.execute(cols)).all():
+        hay = f"{artist} {title} {album or ''}".casefold()
+        if all(w in hay for w in words) or fuzz.WRatio(nq, hay) >= TYPO_SCORE:
+            found.append(tid)
+        if len(found) >= SQL_LIMIT:
+            break
+    if not found:
+        return []
+    tracks = (await s.execute(select(Track).where(Track.id.in_(found)))).scalars().all()
+    return _rank(tracks, nq, limit)
+
+
+async def search_library(s: AsyncSession, q: str, limit: int = 20) -> list[Track]:
+    """The library's own tracks, most relevant first.
+
+    `tracks_fts` (migration `b3f7a1c92d08`, FTS5) answers in a millisecond and ranks by `bm25`. The scans below are
+    only for a SQLite without FTS5, a not-yet-migrated DB, and mid-word/typo queries the tokenizer cannot match."""
+    found = await _fts_search(s, q, limit)
+    if found:
+        return found
+    return await _scan_search(s, q, limit)
+
+
+@router.get("/semantic", response_model=SemanticOut)
+async def semantic_search(q: str = Query(min_length=1, max_length=500),
+                          limit: int = Query(SEMANTIC_LIMIT, ge=1, le=50),
+                          user: User = Depends(current_user),
+                          s: AsyncSession = Depends(get_session, scope="function")):
+    """Songs of the library closest in meaning to the query (`embedder` `/text`): "грустное и медленное" finds
+    «Искала» even though the words are nowhere in the tags.
+
+    Never 5xx: the tab exists only where the Hub reports `semantic_search_v1`, and a model that is down or slow turns
+    into `available: false` with a reason the interface shows as is."""
+    q = " ".join(q.split())
+    if not q:
+        return SemanticOut(reason="Пустой запрос")
+    if not embedder.configured():
+        return SemanticOut(reason="Семантический поиск не настроен: в конфигурации нет embedder")
+    try:
+        async with embedder.EmbedderClient() as client:
+            found = await client.text(q, limit=limit * SEMANTIC_OVERFETCH, prefix="nd:",
+                                      timeout_s=get_settings().semantic_timeout_s or SEMANTIC_TIMEOUT)
+    except embedder.EmbedderDown as e:
+        log.info("semantic search: the embedder is down: %r", e)
+        return SemanticOut(reason="Модель не ответила, показать похожие по смыслу нечем")
+    keys = [m.key[len("nd:"):] for m in found.results if m.key.startswith("nd:")]
+    if not keys:
+        return SemanticOut(available=True, reason="Модель не знает ни одной песни вашей библиотеки")
+    # one query, not one per key; the model's order is kept
+    rows = (await s.execute(select(Track).where(Track.nd_song_id.in_(keys)))).scalars().all()
+    by_song = {t.nd_song_id: t for t in rows if t.nd_song_id}
+    tracks = [track_out(by_song[k]) for k in keys if k in by_song][:limit]
+    if not tracks:
+        return SemanticOut(available=True, reason="Похожие песни ещё не проиндексированы")
+    return SemanticOut(tracks=tracks, available=True)
+
+
+async def _no_catalog() -> tuple[SearchResults | None, int | None]:
+    """The offline mode's catalog half: nothing, and not a single request to the network."""
+    return None, None
 
 
 @router.get("", response_model=SearchOut)
-async def search(q: str = Query(min_length=1), user: User = Depends(current_user),
+async def search(q: str = Query(min_length=1), scope: Literal["all", "library"] = "all",
+                 user: User = Depends(current_user),
                  s: AsyncSession = Depends(get_session, scope="function")):
+    """`scope=library` is the app's offline mode: its own library only."""
     q = q.strip()
-    out = SearchOut(library=[track_out(t) for t in await search_library(s, q)])
-    res: SearchResults | None = None
-    if svc.deezer is not None:
+    errors: list[str] = []
+
+    async def catalog() -> tuple[SearchResults | None, int | None]:
+        """Deezer's artists/albums row and the first page of its tracks, in parallel with the library query."""
+        deezer = svc.deezer
+        if deezer is None:
+            return None, None
         try:
-            res, (tracks, out.tracks_next) = await asyncio.gather(
-                svc.deezer.search(q, kinds=("artist", "album"), limit=ROW_LIMIT),
-                svc.deezer.search_track_page(q, 0, TRACK_PAGE),
+            res, (tracks, nxt) = await asyncio.gather(
+                deezer.search(q, kinds=("artist", "album"), limit=ROW_LIMIT),
+                deezer.search_track_page(q, 0, TRACK_PAGE),
             )
-            res.tracks = tracks
         except Exception as e:
             log.warning("deezer search failed: %r", e)
-            out.errors.append("Каталог Deezer недоступен")
-    if (res is None or not (res.artists or res.tracks)) and has_cyrillic(q) and svc.hitmoz_catalog is not None:
+            errors.append("Каталог Deezer недоступен")
+            return None, None
+        res.tracks = tracks
+        return res, nxt
+
+    # the library is a local query and the catalog is a network one: neither waits for the other
+    library, (res, tracks_next) = await asyncio.gather(
+        search_library(s, q), catalog() if scope != "library" else _no_catalog())
+    out = SearchOut(library=[track_out(t) for t in library], tracks_next=tracks_next)
+    if (scope != "library" and (res is None or not (res.artists or res.tracks))
+            and has_cyrillic(q) and svc.hitmoz_catalog is not None):
         try:
             artists = await svc.hitmoz_catalog.search_artists(q)
             res = SearchResults(artists=artists, albums=res.albums if res else [], tracks=res.tracks if res else [])
         except Exception as e:
             log.warning("hitmoz catalog search failed: %r", e)
-            out.errors.append("Каталог hitmoz недоступен")
+            errors.append("Каталог hitmoz недоступен")
     if res is not None:
         out.artists = res.artists
         out.albums = await annotate_albums(s, res.albums, user.id)
         out.tracks = await annotate_tracks(s, _unique(res.tracks), user.id)
+    out.errors.extend(errors)
     return out
 
 

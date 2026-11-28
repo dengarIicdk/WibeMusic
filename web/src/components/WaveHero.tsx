@@ -31,13 +31,13 @@ export function WaveHero() {
   const label = busy ? 'Мой Вайб: запускаем' : running ? 'Мой Вайб: пауза' : on ? 'Мой Вайб: продолжить' : 'Мой Вайб: слушать';
 
   return (
-    <div className="relative mt-1 flex h-[360px] items-center justify-center">
+    <div className="hm-tall relative mt-1 flex h-[360px] items-center justify-center">
       <WaveGlow
         playing={playing}
         cover={cover}
         center={[0.5, 0.5]}
         zoom={0.9}
-        className="pointer-events-none absolute inset-y-0 left-1/2 w-[min(1100px,calc(100vw-32px))] -translate-x-1/2"
+        className="pointer-events-none absolute inset-y-0 left-1/2 w-full max-w-[1100px] -translate-x-1/2"
         style={{ maskImage: fade, WebkitMaskImage: fade }}
       />
       <div className="relative flex flex-col items-center text-center text-white" style={{ textShadow: '0 1px 14px rgba(0,0,0,.6)' }}>

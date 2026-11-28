@@ -84,6 +84,18 @@ class ShadowSound(GeometrySpace):
     centered_vectors: dict[str, list[FiniteFloat]] | None = None
 
 
+class TextMatch(BaseModel):
+    key: str
+    sim: FiniteFloat
+
+
+class TextMatches(BaseModel):
+    """`POST /text`: the text itself embedded and matched against every known key (`nd:` songs, `dz:` catalog refs)."""
+
+    model: str
+    results: list[TextMatch]
+
+
 class CenteredVectors(GeometrySpace):
     vectors: dict[str, list[FiniteFloat]]
     missing: list[str]
@@ -177,6 +189,20 @@ class EmbedderClient:
             "profile": [{"key": k, "weight": w} for k, w in list(profile.items())[:MAX_ITEMS]], "top": 0})
         return Similarity(scores={r["key"]: float(r["score"]) for r in body.get("results") or []},
                           missing=set(body.get("missing") or []))
+
+    async def text(self, q: str, *, limit: int = 20, prefix: str | None = None,
+                   timeout_s: float = 1.5) -> TextMatches:
+        """The query's own meaning → the nearest embedded keys, with a short timeout of their own.
+
+        A search must not wait for a model that is busy or gone: the caller degrades to "нет ответа модели" instead of
+        stretching the request. `prefix="nd:"` keeps catalog refs out of a library answer."""
+        try:
+            r = await self._client.post(f"{self.base_url}/text", timeout=timeout_s,
+                                        json={"text": q, "limit": limit, "prefix": prefix})
+            r.raise_for_status()
+            return TextMatches.model_validate(r.json())
+        except (httpx.HTTPError, ValueError) as e:
+            raise EmbedderDown(f"/text: {e!r}") from e
 
     async def vectors(self, keys: list[str]) -> dict[str, list[float]]:
         if not keys:

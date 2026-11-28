@@ -137,6 +137,17 @@ async def recent_fingerprints(user_id: int) -> set[str]:
     return out
 
 
+async def recently_handed(user_id: int, hours: int = 20, limit: int = 600) -> set[str]:
+    """Fingerprints of what the waves handed out in the last hours (started or skipped): a restarted wave does not
+    begin with the same five songs. Plays are not enough — a skipped track never becomes one."""
+    since = utcnow() - timedelta(hours=hours)
+    async with session_scope() as s:
+        rows = (await s.execute(select(WaveItem.artist, WaveItem.title)
+                                .where(WaveItem.user_id == user_id, WaveItem.last_handed_at >= since)
+                                .order_by(WaveItem.last_handed_at.desc()).limit(limit))).all()
+    return {fingerprint(a, t) for a, t in rows if a and t}
+
+
 @dataclass
 class Played:
     """A track of the session that started playing (the latest `HISTORY_MAX`)."""
@@ -338,7 +349,7 @@ def weights() -> dict[str, float]:
     return {**get_settings().cfg.mixes.weights, **SESSION_WEIGHTS}
 
 
-async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
+async def absorb(rt: Runtime, results: list[build.GenResult], ignore_heard: bool = False) -> int:
     """New candidates into the pool: one per song (a song already there adds the generator), library songs marked,
     the mix's filters, its score with the closeness to the taste by sound. Returns how many were added."""
     p = rt.profile
@@ -352,7 +363,9 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
             g["error"], g["off"] = r.error, r.off
     merged = build.merge(results)
     by_fp = {fp_of(c): c for c in st.pool.values()}
-    known = st.known_fps()
+    # «уже слышали» — сильный фильтр, но у аварийного набора из библиотеки выбора нет: пустая волна хуже повтора
+    known = set() if ignore_heard else st.known_fps()
+    lang = getattr(rt, "lang", None)
     fresh: dict[str, build.Cand] = {}
     for c in merged.values():
         fp = fp_of(c)
@@ -366,7 +379,11 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
         return 0
     await build.link_library(fresh)
     cfg = get_settings().cfg.mixes
-    kept = [c for c in fresh.values() if not (rt.blocked and rt.blocked(c)) and build.keep(c, p, cfg)]
+    # Алфавит сессии — жёсткий фильтр: «Латиница», в которой вдруг заиграла русская песня, — та же ошибка, что
+    # пустая волна, только тише. Радио каталога отдаёт что попало, поэтому режем на входе в пул.
+    kept = [c for c in fresh.values() if not (rt.blocked and rt.blocked(c))
+            and build.keep(c, p, cfg, allow_recent=ignore_heard)
+            and (lang is None or source_script(c) == lang)]
     if not isinstance(p, V2Profile):
         await _sound(p, kept)
     for c in kept:
@@ -379,6 +396,55 @@ async def absorb(rt: Runtime, results: list[build.GenResult]) -> int:
     for c in kept:
         st.pool[c.track.ref] = c
     return len(kept)
+
+
+async def _chart_seeds(profile: Profile, want: int) -> list[TasteTrack]:
+    """No taste at all (a new account, no history, nothing liked): the chart gives the wave a first push —
+    exactly how streaming services start a «my wave» for an empty account. No library needed."""
+    if svc.deezer is None:
+        return []
+    try:
+        artists = await svc.deezer.chart_artists(24)
+    except Exception as e:
+        log.info("wave: the chart did not answer (%r)", e)
+        return []
+    random.shuffle(artists)
+    refs = [a.ref for a in artists if str(a.ref or "").startswith("dz:")][:6]
+    if not refs:
+        return []
+    tops = await asyncio.gather(*(svc.deezer.get_artist_top(split_ref(r)[1], limit=3) for r in refs),
+                                return_exceptions=True)
+    tracks: list[CatalogTrack] = []
+    for group in tops:
+        if not isinstance(group, BaseException):
+            tracks.extend(group)
+    return [taste_of(t) for t in tracks][:want]
+
+
+async def _library_fallback(rt: Runtime, want: int, artist: str | None = None) -> int:
+    """A wave is never empty: when no source answered, the pool gets the library's own songs (nothing heard lately,
+    the seed artist's own first). The one thing the Hub can always give without the network."""
+    lang = getattr(rt, "lang", None)
+    async with session_scope() as s:
+        q = select(Track).where(Track.nd_song_id.is_not(None))
+        if artist:
+            q = q.where(Track.artist.ilike(f"%{artist}%"))
+        # С алфавитом смотрим всю библиотеку: SQL алфавит не знает, а редких (японских) песен в выборке
+        # «случайные 36 строк» может не оказаться вовсе.
+        rows = list((await s.execute(q.order_by(func.random()).limit(4000 if lang else want * 3))).scalars())
+    if lang:
+        rows = [t for t in rows if normalize.script_of(t.title, t.artist) == lang]
+        log.debug("wave: library fallback lang=%s rows=%d", lang, len(rows))
+    if not rows and artist:  # the seed artist has nothing in the library: any library song is better than silence
+        return await _library_fallback(rt, want)
+    heard = rt.state.heard
+    tracks = [library_track(t) for t in rows]
+    fresh = [t for t in tracks if build.fingerprint(t.artist, t.title) not in heard]
+    # a small library can be all "already heard": a repeat a day later beats an empty wave
+    tracks = (fresh or tracks)[:want]
+    if not tracks:
+        return 0
+    return await absorb(rt, [build.GenResult(name="stash", tracks=tracks)], ignore_heard=True)
 
 
 async def _sound(p: Profile, cands: list[build.Cand]) -> None:
@@ -616,6 +682,11 @@ def value(c: build.Cand, st: State, vectors: dict[str, list[float]], pos: list[f
 def _script(c: build.Cand) -> str:
     t = c.track
     return normalize.script_of(t.title, t.artist)
+
+
+source_script = _script
+
+LANG_NAMES = {"latin": "латиницы", "ru": "кириллицы", "ja": "японского"}
 
 
 def pick(st: State, p: Profile, mode: str, vectors: dict[str, list[float]], n: int = BATCH,
@@ -1003,7 +1074,7 @@ async def clear_old(s: AsyncSession, now: datetime | None = None) -> int:
 
 async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, lang: str | None = None,
                 origin: str | None = None, client: str | None = None, restart_of: str | None = None,
-                request: dict[str, Any] | None = None) -> Batch:
+                request: dict[str, Any] | None = None, only_library: bool = False) -> Batch:
     """A new session. `origin`, `client`, `restart_of` and `request` (the start's body as it came) are kept for the
     analytics only."""
     from app.mixes.core import settings_of
@@ -1026,11 +1097,16 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, la
         else:
             seeds = profile.seeds(cfg.seeds) or await build.cold_seeds(profile, cfg.seeds)
         if profile.empty or not seeds:
-            raise WaveError(409, "Волне не от чего оттолкнуться: послушайте что-нибудь или выберите исполнителей")
+            # пустой аккаунт: стартуем от чарта каталога, чтобы «Мой Вайб» работал и без единой своей песни
+            seeds = await _chart_seeds(profile, cfg.seeds)
+        if not seeds:
+            raise WaveError(409, "Нет ни истории, ни сети: каталог не ответил. Включите интернет или добавьте музыку")
     sid = uuid.uuid4().hex[:16]
     rt = Runtime(user_id=user.id, mode=mode, state=State(taste_model=cfg.taste_model, lang=lang), profile=profile, lang=lang)
-    # What the user played lately (any session, any player) is not handed out again by this new wave.
+    # What the user played lately (any session, any player) is not handed out again by this new wave; neither is
+    # what the recent waves already handed out and the user skipped: the "same songs again" complaint.
     rt.state.heard.update(await recent_fingerprints(user.id))
+    rt.state.heard.update(await recently_handed(user.id))
     rt.state.seeds_used = [t.key for t in seeds]
     rt.state.seed_artist = artist_key(seed_artist["name"]) if seed_artist else None
     seed_json = ({"ref": seed_track.ref, "artist": seed_track.artist, "title": seed_track.title} if seed_track
@@ -1053,10 +1129,31 @@ async def start(user: User, seed: dict[str, Any] | None, mode: str | None, *, la
                 first.score = build.score(first, weights(), profile)
         if first is not None:
             rt.state.heard.add(fp_of(first))  # the radios' copies of the seed stay out
-        await _gather(sid, rt, list(generators(profile, seed_track, seed_artist, seeds).items()),
-                      lambda: len(rt.state.pool) >= 4 * BATCH)
+        # the library-only mode (no network at all): the radios would go online, so they are not asked
+        gens = {} if only_library else generators(profile, seed_track, seed_artist, seeds)
+        await _gather(sid, rt, list(gens.items()), lambda: len(rt.state.pool) >= 4 * BATCH)
+        if len(rt.state.pool) < BATCH:
+            # no source answered, or they are still at it: the library's own songs keep the wave from being empty
+            await _library_fallback(rt, 4 * BATCH, seed_track.artist if seed_track else (
+                seed_artist.get("name") if seed_artist else None))
         tracks = await _hand_out(sid, rt, set(), first)
         pending = bool(rt.tasks)
+    if not tracks and not pending:
+        # последний шанс: чарт (сеть) — библиотека могла быть пуста и все источники промолчать
+        async with rt.lock:
+            got = await _chart_seeds(profile, get_settings().cfg.mixes.seeds)
+            if got:
+                await _gather(sid, rt, list(build.generators(profile, got).items()),
+                              lambda: len(rt.state.pool) >= BATCH)
+            if not rt.state.pool:
+                await _library_fallback(rt, 4 * BATCH)
+            tracks = await _hand_out(sid, rt, set(), first)
+            pending = bool(rt.tasks)
+    if not tracks and not pending:
+        if lang:
+            raise WaveError(409, f"Под фильтр «{LANG_NAMES.get(lang, lang)}» ничего не нашлось: "
+                                 "включите онлайн-режим или выберите другой режим")
+        raise WaveError(409, "Каталог и библиотека молчат: проверьте интернет или добавьте музыку")
     return Batch(sid, title_of(seed_json), mode, seed_json, tracks, pending)
 
 
@@ -1101,6 +1198,14 @@ async def _hand_out(sid: str, rt: Runtime, queued: set[str], first: build.Cand |
         _session_weights(st, rt.profile)
     values: dict[str, float] = {}
     tracks = pick(st, rt.profile, rt.mode, await _vectors(rt), queued=queued, first=first, values=values, lang=rt.lang)
+    if rt.lang and not tracks:
+        # В пуле радио нужного алфавита не оказалось (редкий язык, маленькая библиотека): добираем своими песнями,
+        # иначе «Японский» — это гарантированная пустота при живых японских треках в библиотеке.
+        if await _library_fallback(rt, BATCH * 2):
+            tracks = pick(st, rt.profile, rt.mode, await _vectors(rt), queued=queued, first=first, values=values,
+                          lang=rt.lang)
+    if rt.lang:  # сид и «упрямые» кандидаты мимо фильтра не проходят
+        tracks = [c for c in tracks if source_script(c) == rt.lang]
     for ref in list(st.out):
         st.pool[ref] = st.out.pop(ref)
     for c in tracks:

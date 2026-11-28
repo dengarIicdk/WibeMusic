@@ -131,7 +131,9 @@ class LLMClient:
         self.base_url = s.llm_base_url.rstrip("/")
         self.model = s.llm_model
         host = _host(self.base_url)
-        proxy = s.outbound_proxy if s.outbound_proxy and host in s.proxy_hosts else None
+        from app.net import proxy_for_host
+
+        proxy = proxy_for_host(host)
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(s.llm_timeout_s, connect=15),
             proxy=proxy,

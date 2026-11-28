@@ -1,0 +1,39 @@
+{
+  "name": "wibemusic-shell",
+  "productName": "WibeMusic",
+  "version": "1.0.0",
+  "description": "WibeMusic desktop shell: native window over the local Hub (no browser)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "39.2.3",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.wibemusic.shell",
+    "productName": "WibeMusic",
+    "directories": {
+      "output": "."
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html"
+    ],
+    "win": {
+      "icon": "../../wibemusic.ico",
+      "target": "dir"
+    },
+    "electronLanguages": [
+      "ru",
+      "en"
+    ]
+  },
+  "allowScripts": {
+    "electron@39.2.3": true
+  }
+}

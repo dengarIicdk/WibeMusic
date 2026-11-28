@@ -28,7 +28,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas import PlayEventIn
 from app.catalog.models import split_ref
 from app.db import session_scope
-from app.models import CatalogCache, DownloadItem, Dislike, Import, ImportItem, NavidromeSync, PlayEvent, Track, User, utcnow
+from app.models import (
+    CatalogCache,
+    Dislike,
+    DownloadItem,
+    Import,
+    ImportItem,
+    NavidromeSync,
+    PlayEvent,
+    Track,
+    User,
+    utcnow,
+)
 
 log = logging.getLogger(__name__)
 
@@ -279,8 +290,8 @@ async def record_events(s: AsyncSession, user_id: int, raw: Iterable[Any], now: 
             continue
         out.accepted += 1
         if e.kind in ("like", "unlike"):
-            from app.favorites import remember
             from app.api.schemas import FavoriteTarget
+            from app.favorites import remember
 
             await remember(s, FavoriteTarget(target_type=e.target_type, ref=ref, nd_song_id=nd,
                                              nd_album_id=e.nd_album_id, nd_artist_id=e.nd_artist_id,

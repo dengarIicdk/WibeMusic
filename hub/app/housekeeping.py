@@ -48,11 +48,16 @@ async def smoke_test_providers() -> dict[str, str]:
     from app.services import svc
 
     q = TrackQuery(artist="Кино", title="Группа крови")
+    # free catalogs simply may not have a Russian rock track: an empty answer there is not a broken parser
+    catalogs = {"audius", "archive", "jamendo"}
     out: dict[str, str] = {}
     for name, p in svc.providers.items():
         try:
             res = await p.search(q, limit=5)
-            out[name] = f"ok ({len(res)})" if res else "EMPTY — возможно, сменилась вёрстка"
+            if res:
+                out[name] = f"ok ({len(res)})"
+            else:
+                out[name] = "ok (0, нет совпадений)" if name in catalogs else "EMPTY — возможно, сменилась вёрстка"
         except Exception as e:
             out[name] = f"error: {e!r}"[:200]
     bad = {k: v for k, v in out.items() if not v.startswith("ok")}
