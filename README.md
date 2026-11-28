@@ -2,6 +2,18 @@
 
 Личный музыкальный сервис с русскоязычным веб-приложением, PWA и Android-клиентом. В Windows-установщик уже входят веб-интерфейс, Hub и Navidrome: Docker, Python и Node.js на компьютере не нужны.
 
+## Скачать
+
+Страница со всеми ссылками, QR-кодом и контрольными суммами: **<https://wibe-music-get.sandboxes.club>**
+
+| что | ссылка |
+|---|---|
+| Android APK (0.4.0, автономный, 3,1 МБ) | [WibeMusic-Android-0.4.0.apk](https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.0/WibeMusic-Android-0.4.0.apk) · [постоянная ссылка](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Android.apk) |
+| Windows-установщик (0.4.0, 253 МБ) | [WibeMusic-Setup.exe](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Setup.exe) |
+| все файлы и заметки | [релиз v0.4.0](https://github.com/dengarIicdk/WibeMusic/releases/tag/v0.4.0) |
+
+Ссылки ведут на прошитые файлы GitHub Releases, страница лишь собирает их в одном месте.
+
 ## Самый простой запуск — Windows
 
 1. Скачайте [WibeMusic-Setup.exe](https://github.com/dengarIicdk/WibeMusic/releases/latest/download/WibeMusic-Setup.exe) со страницы [последнего релиза](https://github.com/dengarIicdk/WibeMusic/releases/latest). Если релиза ещё нет, последнюю сборку установщика можно скачать как artifact запуска `Windows installer` в разделе Actions.
@@ -13,9 +25,16 @@
 
 ## Android
 
-[Откройте релизы WibeMusic](https://github.com/dengarIicdk/WibeMusic/releases/latest) и скачайте APK `WibeMusic-Android.apk` после version tag. Для сборки с последнего push откройте раздел Actions репозитория, выберите запуск `Android APK` и скачайте artifact. Клиент подключается к уже работающему серверу WibeMusic: введите его адрес, например `http://192.168.1.10:8080` в домашней сети.
+[Откройте релизы WibeMusic](https://github.com/dengarIicdk/WibeMusic/releases/latest) и скачайте APK `WibeMusic-Android-0.4.0.apk` (та же сборка по постоянной ссылке — `WibeMusic-Android.apk`). Для сборки с последнего push откройте раздел Actions репозитория, выберите запуск `Android APK` и скачайте artifact.
 
-Это небольшой WebView-клиент: самостоятельного музыкального сервера в APK нет, приложение только открывает интерфейс Hub. Требования: Android 7.0 (API 24) и новее. Сборка в CI — debug-вариант без production-подписи; release-keystore пока не настроен, поэтому APK предназначен для личной установки. Разрешайте установку APK только если доверяете сборке.
+С версии 0.4.0 клиент умеет работать **сам, без ПК и без VPS**. При первом запуске — два режима:
+
+* **«Автономно на телефоне»** — плеер и мини-сервер на `127.0.0.1`, который отдаёт скачанные файлы из памяти приложения (с перемоткой). Интернет не нужен и не опрашивается: 0% CPU в простое, фоновые источники не дёргаются.
+* **«Подключиться к серверу»** — прежний WebView-клиент вашего Hub, например `http://192.168.1.10:8080` в домашней сети или `https://` с VPS. В плеере появляется кнопка «Сохранить на телефон»: трек и обложка ложатся в постоянное хранилище приложения и после этого играют в автономном режиме.
+
+Экспорт и импорт сохранений `.zip` на телефоне идут через системный файловый менеджер потоком, поэтому архив на несколько гигабайт не упирается в память. Формат совпадает с Hub, так что архив с ПК разворачивается на телефоне и наоборот.
+
+Требования: Android 8.0 (API 26) и новее. Сборка в CI — debug-вариант без production-подписи; release-keystore пока не настроен, поэтому APK ставится вручную и не обновляется сам. Разрешайте установку APK только если доверяете сборке.
 
 ## Установка через Docker (для сервера или локальной сети)
 

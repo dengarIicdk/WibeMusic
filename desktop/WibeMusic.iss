@@ -73,6 +73,26 @@ begin
          ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
+{ Деинсталлятор не знает констант профиля (userprofile, localappdata): ExpandConstant падает на них с
+  ошибкой Unknown constant — проверено на Inno 6, стадия usUninstall. Пути берём из окружения: GetEnv
+  в деинсталляторе работает. }
+function ProfileDir(): String;
+begin
+  Result := GetEnv('USERPROFILE');
+  if Result = '' then Result := ExpandConstant('{sd}' + #92 + 'Users' + #92 + 'Default');
+end;
+
+function DataDir(): String;
+begin
+  Result := GetEnv('LOCALAPPDATA');
+  if Result = '' then Result := ProfileDir() + #92 + 'AppData' + #92 + 'Local';
+end;
+
+function MusicDir(): String;
+begin
+  Result := ProfileDir() + #92 + 'Music' + #92 + 'WibeMusic';
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopServices();
@@ -86,15 +106,15 @@ begin
   begin
     StopServices();
     if MsgBox('Удалить также музыку, базы и настройки?' + #13#10 +
-              'Музыка: ' + ExpandConstant('{userprofile}\Music\WibeMusic') + #13#10 +
-              'Данные: ' + ExpandConstant('{localappdata}\WibeMusic') + #13#10#13#10 +
+              'Музыка: ' + MusicDir() + #13#10 +
+              'Данные: ' + DataDir() + #92 + 'WibeMusic' + #13#10#13#10 +
               '«Нет» — файлы останутся, и после установки всё вернётся.',
               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
       RemoveData := True;
   end;
   if (CurUninstallStep = usPostUninstall) and RemoveData then
   begin
-    DelTree(ExpandConstant('{userprofile}\Music\WibeMusic'), True, True, True);
-    DelTree(ExpandConstant('{localappdata}\WibeMusic'), True, True, True);
+    DelTree(MusicDir(), True, True, True);
+    DelTree(DataDir() + #92 + 'WibeMusic', True, True, True);
   end;
 end;
