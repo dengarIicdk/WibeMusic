@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WibeMusic 0.4.0 — скачать</title>
+<meta name="description" content="Скачать WibeMusic 0.4.0: автономный Android-клиент и установщик для Windows." />
+<style>
+  :root {
+    --bg: #08090b; --card: #12141a; --line: #23262f; --fg: #f4f5f7; --muted: #9aa0ad;
+    --accent: #2dd4bf; --accent-2: #7c9cff; --warn: #f2b36b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body {
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 940px; margin: 0 auto; padding: 40px 20px 72px; }
+  header { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { font-size: 34px; letter-spacing: -0.5px; margin: 0; }
+  .ver { font-size: 13px; color: #06251f; background: var(--accent); border-radius: 999px; padding: 3px 11px; font-weight: 700; }
+  .lead { color: var(--muted); margin: 14px 0 30px; max-width: 62ch; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+  .card h2 { font-size: 19px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+  .card p { color: var(--muted); font-size: 14px; margin: 0 0 16px; }
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    width: 100%; padding: 15px 18px; border-radius: 13px; font-weight: 650; font-size: 16px;
+    border: 1px solid transparent; cursor: pointer; text-decoration: none;
+  }
+  .btn:hover { text-decoration: none; filter: brightness(1.06); }
+  .btn.primary { background: var(--accent); color: #06251f; }
+  .btn.secondary { background: #1b1f27; color: var(--fg); border-color: var(--line); margin-top: 10px; }
+  .btn small { font-weight: 500; opacity: .8; font-size: 13px; }
+  .meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 14px; }
+  .meta span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  section { margin-top: 42px; }
+  section h3 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 14px; font-weight: 600; }
+  ol, ul { margin: 0; padding-left: 22px; color: #d8dbe2; }
+  ol li, ul li { margin-bottom: 9px; }
+  .qr { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
+  @media (max-width: 720px) { .qr { grid-template-columns: 1fr; text-align: center; justify-items: center; } }
+  .qr img { width: 168px; height: 168px; background: #fff; border-radius: 16px; padding: 10px; }
+  .note { border-left: 3px solid var(--warn); padding: 12px 16px; background: #17130d; border-radius: 0 12px 12px 0; color: #e8dcbe; font-size: 14px; }
+  code { background: #1b1f27; border: 1px solid var(--line); border-radius: 7px; padding: 2px 7px; font-size: 13px; word-break: break-all; }
+  .sums { font: 12.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #b9bfcb; overflow-wrap: anywhere; }
+  .links { display: flex; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+  footer { margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--line); color: #6f7683; font-size: 13px; }
+  .kbd { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>WibeMusic</h1>
+    <span class="ver">0.4.0</span>
+  </header>
+  <p class="lead">
+    Музыкальный сервер для себя: единый поиск по десятку источников, библиотека, плейлисты, сохранения в один
+    <code>.zip</code> и Android-клиент, который играет скачанное без интернета. Выберите свою платформу.
+  </p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>📱 Android</h2>
+      <p>Автономный клиент: музыка из памяти телефона играет без сети. ПК и VPS не обязательны.</p>
+      <a class="btn primary"
+         href="https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.0/WibeMusic-Android-0.4.0.apk"
+         rel="noopener">
+        Скачать APK <small>3,1 МБ</small>
+      </a>
+      <a class="btn secondary"
+         href="https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.0/WibeMusic-Android.apk"
+         rel="noopener">Постоянная ссылка на APK</a>
+      <div class="meta">
+        <span><i class="dot"></i>Android 8.0+</span>
+        <span>versionCode 4</span>
+        <span>debug-подпись</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🖥 Windows</h2>
+      <p>Установщик со всем внутри: Hub, Navidrome, ffmpeg, yt-dlp. Ничего доставлять не нужно.</p>
+      <a class="btn primary"
+         href="https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.0/WibeMusic-Setup.exe"
+         rel="noopener">
+        Скачать установщик <small>253 МБ</small>
+      </a>
+      <a class="btn secondary" href="https://github.com/dengarIicdk/WibeMusic/releases/tag/v0.4.0" rel="noopener">
+        Все файлы релиза
+      </a>
+      <div class="meta">
+        <span><i class="dot"></i>Windows 10/11, x64</span>
+        <span>обновляет 0.2–0.3</span>
+      </div>
+    </div>
+  </div>
+
+  <section>
+    <div class="card qr">
+      <img src="qr.svg" alt="QR-код на эту страницу" width="168" height="168" />
+      <div>
+        <h2 style="font-size:17px;margin:0 0 6px">Ставите на телефон — откройте эту страницу там</h2>
+        <p style="margin:0 0 10px">Наведите камеру на QR-код, откройте страницу на телефоне и нажмите «Скачать APK».
+          Ссылка короткая, её можно и просто набрать вручную.</p>
+        <code id="here">dengariicdk.github.io/WibeMusic/</code>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h3>Как поставить APK</h3>
+    <ol>
+      <li>Скачайте файл <code>WibeMusic-Android-0.4.0.apk</code> на телефон.</li>
+      <li>Откройте его из уведомления или «Загрузок». Android спросит разрешение на установку из этого источника —
+          разрешите один раз для браузера или файлового менеджера.</li>
+      <li>Если Play Protect предупредит про неизвестного разработчика — «Всё равно установить»: APK подписан
+          отладочным ключом, магазина за ним нет.</li>
+      <li>Первый запуск: «Автономно на телефоне» — тишина, пока ничего не скачано, или «Подключиться к серверу»,
+          если у вас уже стоит WibeMusic на ПК.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h3>Что нового в 0.4.0</h3>
+    <ul>
+      <li><b>Сохранения в один .zip</b> — база, настройки, избранное, плейлисты, история и дизлайки; галочка
+        «с музыкой» добавляет сами файлы. Импорт умеет «заменить» и «объединить».</li>
+      <li><b>Android играет без сети</b> — «Сохранить на телефон» кладёт трек и обложку в память приложения,
+        автономный режим не опрашивает сеть вообще: 0% CPU в простое.</li>
+      <li><b>Фоновая служба</b> с уведомлением и WakeLock включается только на время воспроизведения.</li>
+      <li><b>Источники</b> — все встроенные включены, добавлены muzofond и rutube, у каждого зеркала свой
+        предохранитель, у источника может быть свой прокси. Всё переключается в UI без перезапуска.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h3>Контрольные суммы</h3>
+    <div class="card">
+      <div class="sums">
+        WibeMusic-Setup.exe<br />
+        9e435473d404c6d5978d2b8fee96ca7042b727fd500844aa0db5a42b794c5237<br /><br />
+        WibeMusic-Android-0.4.0.apk<br />
+        4b321fed315024110f2a6775fc5371fc3100f20ab822b9c3aeefa37a38aa1903
+      </div>
+      <p style="margin:14px 0 0">
+        <a href="https://github.com/dengarIicdk/WibeMusic/releases/download/v0.4.0/SHA256SUMS.txt" rel="noopener">SHA256SUMS.txt</a>
+        · проверить на Windows: <code>certutil -hashfile WibeMusic-Setup.exe SHA256</code>
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <h3>Проверено</h3>
+    <div class="meta" style="font-size:13.5px">
+      <span><i class="dot"></i>1190 тестов Hub пройдено</span>
+      <span><i class="dot"></i>веб-сборка и tsc без ошибок</span>
+      <span><i class="dot"></i>APK собран в CI из коммита <code>9f333e7</code></span>
+    </div>
+    <div class="note" style="margin-top:16px">
+      APK собран с отладочной подписью, поэтому ставится вручную и не обновляется сам. Если у вас уже стоит
+      прошлая версия — установка поверх сохранит ваши данные.
+    </div>
+  </section>
+
+  <section>
+    <div class="links">
+      <a href="https://github.com/dengarIicdk/WibeMusic" rel="noopener">Исходный код</a>
+      <a href="https://github.com/dengarIicdk/WibeMusic/releases/tag/v0.4.0" rel="noopener">Релиз v0.4.0</a>
+      <a href="https://github.com/dengarIicdk/WibeMusic#readme" rel="noopener">README</a>
+    </div>
+  </section>
+
+  <footer>
+    WibeMusic 0.4.0 · страница обновлена 2026-11-28 · суммы в тексте страницы совпадают с файлом релиза.
+  </footer>
+</div>
+<script>
+  // показываем адрес, на котором страница реально открыта — его видно на телефоне и на ПК
+  try {
+    var host = location.host || "";
+    if (host) document.getElementById("here").textContent = host + "/";
+  } catch (e) {}
+</script>
+</body>
+</html>
