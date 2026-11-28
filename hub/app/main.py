@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from app import db
 from app.config import get_settings
 from app.logging_setup import setup_logging
+from app.version import version as version_text
 
 log = logging.getLogger("app")
 
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI):
     db.init_engine()
 
     from app import listen
+    from app import net as net_mod
     from app.housekeeping import scheduler_loop
     from app.jobs.downloads import playlist_adds_loop
     from app.jobs.queue import WorkerPool, recover_stale
@@ -47,13 +49,16 @@ async def lifespan(app: FastAPI):
     from app.plays import scrobbles_loop
     from app.services import svc
 
-    from app import net as net_mod
-
     # Прокси, сохранённый из приложения, важнее .env: он и есть «ускорение» на этом компьютере.
     if s.cfg.net.proxy or s.cfg.net.proxy_hosts:
         net_mod.apply_net(s.cfg.net.proxy, s.cfg.net.proxy_hosts)
         log.info("net: proxy from config %s", s.cfg.net.proxy or "(empty)")
     svc.start()
+    # телефон находит компьютер в домашней сети сам: вводить адрес руками не нужно
+    from app import discovery
+    discovery_transport = (
+        await discovery.start(version_text(), s.hub_port) if s.cfg.net.discovery else None
+    )
     _import_handlers()
     pool = WorkerPool(s.cfg.jobs.workers)
     tasks: list[asyncio.Task] = []
@@ -72,6 +77,8 @@ async def lifespan(app: FastAPI):
     finally:
         for t in tasks:
             t.cancel()
+        if discovery_transport is not None:
+            discovery_transport.close()
         await pool.stop()
         await listen.reset()
         await wave.reset()
@@ -94,7 +101,6 @@ def create_app() -> FastAPI:
         listen,
         medialib,
         mixes,
-        net as net_api,
         playlists,
         plays,
         search,
@@ -103,6 +109,9 @@ def create_app() -> FastAPI:
         system,
         uploads,
         wave,
+    )
+    from app.api import (
+        net as net_api,
     )
 
     app = FastAPI(title="HomeMusic Hub", version="0.1.0", lifespan=lifespan, docs_url="/api/docs",

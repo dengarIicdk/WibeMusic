@@ -2,7 +2,7 @@
 #define AppName "WibeMusic"
 ; build-installer.ps1 passes /DAppVersion from the root VERSION file
 #ifndef AppVersion
-  #define AppVersion "0.4.1"
+  #define AppVersion "0.4.2"
 #endif
 
 [Setup]
@@ -48,12 +48,15 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\shell\win-unpacked\{#AppName}.exe"; Description: "Запустить {#AppName}"; Flags: nowait postinstall skipifsilent
-; «С телефона» works without a manual firewall dialog: one rule, TCP 8080, trusted networks only (Private profile)
+; «С телефона» works without a manual firewall dialog: TCP 8080 (веб-интерфейс) и UDP 8099 (телефон находит
+; сервер сам, без ввода адреса) — только для частных сетей (Private profile)
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""WibeMusic Hub"" dir=in action=allow protocol=TCP localport=8080 profile=private"; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""WibeMusic Discovery"" dir=in action=allow protocol=UDP localport=8099 profile=private"; Flags: runhidden
 
 [UninstallRun]
 Filename: "{app}\python\python.exe"; Parameters: """{app}\launcher.py"" --stop"; Flags: runhidden; RunOnceId: "StopWibeMusic"
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""WibeMusic Hub"""; Flags: runhidden; RunOnceId: "DeleteFirewallRule"
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""WibeMusic Discovery"""; Flags: runhidden; RunOnceId: "DeleteDiscoveryFirewallRule"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\hub\.venv"

@@ -66,7 +66,12 @@ class MainActivity : AppCompatActivity() {
         ) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 90)
         }
-        showStart()
+        // первый запуск: сразу ищем сервер в сети — вводить адрес руками не надо
+        if (savedInstanceState == null && prefs.getString(KEY_URL, null).isNullOrBlank()) {
+            showSearch()
+        } else {
+            showStart()
+        }
     }
 
     override fun onDestroy() {
@@ -104,11 +109,12 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(0xFF2DD4BF.toInt())
             setOnClickListener { openOffline() }
         }
-        val connect = Button(this).apply {
-            text = "Подключиться к серверу"
-            setTextColor(0xFFE6E6E6.toInt())
-            setBackgroundColor(0xFF1B1B1B.toInt())
-            setOnClickListener { showServerSetup() }
+        // главная кнопка: адрес вводить не надо — сервер сам ответит на поиск в домашней сети
+        val find = Button(this).apply {
+            text = "Найти мой сервер"
+            setTextColor(if (count > 0) 0xFFE6E6E6.toInt() else Color.BLACK)
+            setBackgroundColor(if (count > 0) 0xFF1B1B1B.toInt() else 0xFF2DD4BF.toInt())
+            setOnClickListener { showSearch() }
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -116,8 +122,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(px(24), px(48), px(24), px(24))
             addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(16) })
-            addView(offline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(28) })
-            addView(connect, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(12) })
+            addView(find, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(28) })
+            addView(offline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(12) })
         }
         val saved = prefs.getString(KEY_URL, null)
         if (!saved.isNullOrBlank()) {
@@ -130,6 +136,80 @@ class MainActivity : AppCompatActivity() {
             })
         }
         setContentView(root)
+    }
+
+    // --- поиск сервера в сети ---------------------------------------------------------------------------
+
+    /** Ищет Hub по UDP-broadcast и подключается сама, если нашёлся ровно один. */
+    private fun showSearch(notice: String? = null) {
+        backCallback.isEnabled = false
+        webView?.destroy()
+        webView = null
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+
+        val title = TextView(this).apply {
+            text = "WibeMusic"
+            setTextColor(Color.WHITE)
+            textSize = 28f
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val status = TextView(this).apply {
+            text = notice ?: "Ищу сервер в вашей сети — включать на компьютере ничего не нужно, только запущенный WibeMusic."
+            setTextColor(if (notice == null) 0xFFA8A8A8.toInt() else 0xFFF26B63.toInt())
+            textSize = 14f
+        }
+        val results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val again = Button(this).apply {
+            text = "Искать ещё раз"
+            setTextColor(0xFFE6E6E6.toInt())
+            setBackgroundColor(0xFF1B1B1B.toInt())
+            setOnClickListener { showSearch() }
+        }
+        val manual = Button(this).apply {
+            text = "Ввести адрес вручную"
+            setTextColor(0xFF8A8A8A.toInt())
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { showServerSetup() }
+        }
+        val offline = Button(this).apply {
+            text = "Только скачанное (без сети)"
+            setTextColor(0xFF8A8A8A.toInt())
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener { openOffline() }
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B0B0B.toInt())
+            setPadding(px(24), px(48), px(24), px(24))
+            addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(16) })
+            addView(results, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(20) })
+            addView(again, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(20) })
+            addView(manual, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = px(8) })
+            addView(offline, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        setContentView(root)
+
+        var seen = 0
+        Discovery.search(timeoutMs = 4000, onFound = { found ->
+            seen++
+            status.text = "Нашёл: ${found.name}"
+            status.setTextColor(0xFFA8A8A8.toInt())
+            results.addView(Button(this).apply {
+                text = "Подключиться · ${found.name}"
+                setTextColor(Color.BLACK)
+                setBackgroundColor(0xFF2DD4BF.toInt())
+                setOnClickListener { connectTo(found.url) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = px(8)
+            })
+            // единственный сервер в сети — подключаемся сами, без лишнего нажатия
+            if (seen == 1) connectTo(found.url)
+        }, onDone = {
+            if (seen == 0) status.text = "Сервер не найден. Проверьте, что телефон и компьютер в одной Wi-Fi сети, " +
+                "и WibeMusic запущен. Либо введите адрес вручную."
+        })
     }
 
     // --- автономный режим --------------------------------------------------------------------------
@@ -176,10 +256,10 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { connectTo(input.text.toString()) }
         }
         val back = Button(this).apply {
-            text = "Автономно на телефоне"
+            text = "Найти сервер в сети"
             setTextColor(0xFFE6E6E6.toInt())
             setBackgroundColor(0xFF1B1B1B.toInt())
-            setOnClickListener { openOffline() }
+            setOnClickListener { showSearch() }
         }
         val title = TextView(this).apply {
             text = "WibeMusic"

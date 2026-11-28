@@ -163,3 +163,5 @@ analytics:
 net:
   proxy: ""
   proxy_hosts: "*"
+  # телефон находит сервер в домашней сети сам (UDP 8099): адрес вводить не нужно
+  discovery: true

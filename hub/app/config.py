@@ -216,6 +216,8 @@ class NetCfg(BaseModel):
     proxy: str = ""  # http://host:port или socks5://host:port
     # какие хосты идут через прокси: "*" — все, иначе домены через запятую (youtube.com,googlevideo.com)
     proxy_hosts: str = ""
+    # отвечать на поиск сервера из локальной сети (UDP 8099): телефон подключается без ввода адреса
+    discovery: bool = True
 
 
 class AnalyticsCfg(BaseModel):
