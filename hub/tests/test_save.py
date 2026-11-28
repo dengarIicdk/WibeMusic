@@ -16,6 +16,7 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from sqlalchemy import select
 
 from tests.support import app_client
 
@@ -298,3 +299,77 @@ def test_config_from_another_device_drops_the_music_root(tmp_path, hub_env, monk
     text = get_settings().config_file.read_text(encoding="utf-8")
     assert "B:\\\\Music" not in text and "music_root: ''" in text
     assert "ytdlp" in text  # остальные настройки сохранены
+
+def phone_archive(tmp_path: Path, *, with_audio: bool = True) -> Path:
+    """Архив в формате Android (SavePort): манифест без баз, library/index.json и файлы music/…."""
+    dest = tmp_path / "wibemusic-backup-2026-11-28.zip"
+    index = [
+        {"rel": "Кино/Группа крови/01 - Группа крови.mp3", "ref": "hitmox:12345", "artist": "Кино",
+         "title": "Группа крови", "album": "Группа крови", "album_artist": "Кино", "year": 1988,
+         "track_no": 1, "duration_s": 245, "size_bytes": 4096, "cover": "Кино/Группа крови/cover.jpg"},
+        {"rel": "Кино/Группа крови/02 - Закрой за мной дверь.mp3", "ref": "muzofond:777", "artist": "Кино",
+         "title": "Закрой за мной дверь", "album": "Группа крови", "album_artist": "Кино", "year": 1988,
+         "track_no": 2, "duration_s": 231},
+    ]
+    manifest = {"format": "wibemusic-save", "format_version": 1, "source": "android",
+                "with_audio": with_audio, "tracks": len(index), "has_hub_db": False, "has_navidrome_db": False}
+    with zipfile.ZipFile(dest, "w") as z:
+        z.writestr("manifest.json", json.dumps(manifest))
+        z.writestr("library/index.json", json.dumps(index, ensure_ascii=False))
+        if with_audio:
+            for item in index:
+                z.writestr("library/" + item["rel"], b"ID3" + bytes([4, 0]) + bytes(2048))
+            z.writestr("library/Кино/Группа крови/cover.jpg", bytes([0xFF, 0xD8, 0xFF]))
+    return dest
+
+
+async def test_phone_archive_with_audio_lands_in_the_library(app, hub_env):
+    """Сохранение с телефона: файлы в библиотеку, строки — из library/index.json, без правки базы целиком."""
+    from app.db import session_scope
+    from app.models import Album, Track
+
+    archive = phone_archive(hub_env)
+    async with app_client(app) as c:
+        with archive.open("rb") as fh:
+            r = await c.post("/api/system/save/import?mode=merge", files={"body": ("save.zip", fh, "application/zip")})
+    assert r.status_code == 200, r.text
+    assert "треков в библиотеке: 2" in r.json()["message"]
+
+    async with session_scope() as s:
+        tracks = (await s.execute(select(Track).order_by(Track.track_no))).scalars().all()
+        albums = (await s.execute(select(Album))).scalars().all()
+    assert [t.path for t in tracks] == ["Кино/Группа крови/01 - Группа крови.mp3",
+                                       "Кино/Группа крови/02 - Закрой за мной дверь.mp3"]
+    assert [t.title for t in tracks] == ["Группа крови", "Закрой за мной дверь"]
+    assert all(t.source == "save" and t.duration_s for t in tracks)
+    assert len(albums) == 1 and albums[0].cover_path == "Кино/Группа крови/cover.jpg"
+    assert (hub_env / "library" / "Кино" / "Группа крови" / "cover.jpg").is_file()
+
+
+async def test_phone_archive_imported_twice_does_not_duplicate(app, hub_env):
+    from app.db import session_scope
+    from app.models import Track
+
+    archive = phone_archive(hub_env)
+    for _ in range(2):
+        async with app_client(app) as c:
+            with archive.open("rb") as fh:
+                r = await c.post("/api/system/save/import?mode=merge",
+                                 files={"body": ("save.zip", fh, "application/zip")})
+        assert r.status_code == 200, r.text
+    async with session_scope() as s:
+        assert len((await s.execute(select(Track))).scalars().all()) == 2
+
+
+async def test_light_phone_archive_adds_no_rows(app, hub_env):
+    """«Лёгкий» сейв без музыки не создаёт строк: файлов нет, значит и треков нет."""
+    from app.db import session_scope
+    from app.models import Track
+
+    archive = phone_archive(hub_env, with_audio=False)
+    async with app_client(app) as c:
+        with archive.open("rb") as fh:
+            r = await c.post("/api/system/save/import?mode=merge", files={"body": ("save.zip", fh, "application/zip")})
+    assert r.status_code == 200, r.text
+    async with session_scope() as s:
+        assert (await s.execute(select(Track))).scalars().all() == []

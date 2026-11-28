@@ -82,6 +82,8 @@ class LocalServer(private val context: Context, private val store: OfflineStore)
                     path == "/api/tracks" -> writeText(out, 200, "OK", tracksJson())
                     path == "/api/state" -> writeText(out, 200, "OK", stateJson())
                     path == "/api/catalog" -> writeText(out, 200, "OK", catalogJson(query["q"] ?: ""))
+                    path == "/api/search" -> writeText(out, 200, "OK", searchJson(query["q"] ?: ""))
+                    path == "/api/save" -> writeText(out, 200, "OK", saveFound(query))
                     path == "/api/sync" -> writeText(out, 200, "OK", syncAction(query["action"] ?: ""))
                     path.startsWith("/audio/") -> serveFile(out, store.byRef(decode(path.removePrefix("/audio/")))?.file,
                         rangeHeader)
@@ -143,6 +145,45 @@ class LocalServer(private val context: Context, private val store: OfflineStore)
             }
         }
         return """{"total":${store.catalogCount()},"items":[$items]}"""
+    }
+
+    /** Поиск на самом телефоне: hitmox + muzofond, без сервера. Ждёт ответа источников (до ~9 с). */
+    private fun searchJson(query: String): String {
+        val items = NativeSearch.search(query).joinToString(",") { f ->
+            buildString {
+                append('{')
+                append("\"ref\":\"").append(escape(f.ref)).append("\",")
+                append("\"provider\":\"").append(escape(f.provider)).append("\",")
+                append("\"artist\":\"").append(escape(f.artist)).append("\",")
+                append("\"title\":\"").append(escape(f.title)).append("\",")
+                append("\"album\":").append(f.album?.let { "\"${escape(it)}\"" } ?: "null").append(',')
+                append("\"duration_s\":").append(f.durationS ?: 0).append(',')
+                append("\"url\":\"").append(escape(f.downloadUrl)).append("\",")
+                append("\"page\":\"").append(escape(f.pageUrl ?: "")).append("\",")
+                append("\"cover\":").append(f.coverUrl?.let { "\"${escape(it)}\"" } ?: "null")
+                append('}')
+            }
+        }
+        return """{"items":[$items]}"""
+    }
+
+    /** Сохранить найденный трек на телефон: качаем в фоне, страница потом обновит список. */
+    private fun saveFound(q: Map<String, String>): String {
+        val url = q["url"] ?: return """{"ok":false,"error":"нет url"}"""
+        val ref = q["ref"] ?: "phone:${System.currentTimeMillis()}"
+        val found = com.wibemusic.client.providers.Found(
+            ref = ref,
+            provider = q["provider"] ?: "phone",
+            artist = q["artist"] ?: "Неизвестный исполнитель",
+            title = q["title"] ?: "Без названия",
+            album = q["album"],
+            durationS = q["duration_s"]?.toIntOrNull(),
+            downloadUrl = url,
+            pageUrl = q["page"],
+            coverUrl = q["cover"],
+        )
+        NativeDownload.save(context, found) { _, _ -> }
+        return """{"ok":true,"ref":"${escape(ref)}"}"""
     }
 
     /** Старт/стоп выгрузки каталога из интерфейса и из уведомления. */

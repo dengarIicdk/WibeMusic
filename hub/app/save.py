@@ -20,6 +20,7 @@ import json
 import logging
 import shutil
 import sqlite3
+import uuid
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,7 +30,7 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.db import session_scope
-from app.models import Album, Track
+from app.models import Album, Track, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -254,6 +255,84 @@ def extract_library(path: Path, *, overwrite: bool = False) -> tuple[int, int]:
             with z.open(info) as src, dest.open("wb") as out:
                 shutil.copyfileobj(src, out, length=1024 * 1024)
     return audio, covers
+
+
+async def import_index(path: Path) -> dict[str, int]:
+    """Занести в базу Hub треки из `library/index.json` этого архива (сохранение с телефона или чужого ПК).
+
+    Архив телефона базы Hub не содержит — музыку раскладывает `extract_library`, а строки берём из индекса:
+    создаём альбомы и треки, которых ещё нет (по относительному пути). Существующие не трогаем, поэтому
+    повторный импорт безопасен, а теги в файлах остаются главными для Navidrome.
+    """
+    from app.matching.normalize import fingerprint
+    from app.models import Album, Track
+
+    s = get_settings()
+    items: list[dict[str, Any]] = []
+    with zipfile.ZipFile(path) as z:
+        if INDEX not in z.namelist():
+            return {"albums": 0, "tracks": 0, "skipped": 0}
+        raw = z.read(INDEX)
+    try:
+        items = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise SaveError("Индекс библиотеки внутри архива испорчен") from e
+    if not isinstance(items, list):
+        raise SaveError("Индекс библиотеки внутри архива непонятного вида")
+
+    albums_added = tracks_added = skipped = 0
+    async with session_scope() as db:
+        known_paths = set((await db.execute(select(Track.path))).scalars().all())
+        albums = {(a.album_artist, a.title, a.year): a for a in (await db.execute(select(Album))).scalars().all()}
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rel = str(item.get("rel") or "").strip()
+            artist = str(item.get("artist") or "").strip()
+            title = str(item.get("title") or "").strip()
+            if not rel or not title:
+                skipped += 1
+                continue
+            if not (s.library_dir / Path(*rel.split("/"))).is_file():
+                skipped += 1  # индекса без файла не бывает: архив пришёл без музыки
+                continue
+            if rel in known_paths:
+                skipped += 1
+                continue
+            album_title = str(item.get("album") or "").strip() or "Без альбома"
+            album_artist = str(item.get("album_artist") or "").strip() or artist or "Неизвестный исполнитель"
+            year = item.get("year") if isinstance(item.get("year"), int) else None
+            key = (album_artist, album_title, year)
+            album = albums.get(key)
+            if album is None:
+                album = Album(uid=str(uuid.uuid4()), title=album_title, album_artist=album_artist, year=year)
+                cover_rel = str(item.get("cover") or "").strip()
+                if cover_rel and (s.library_dir / Path(*cover_rel.split("/"))).is_file():
+                    album.cover_path = cover_rel
+                db.add(album)
+                await db.flush()
+                albums[key] = album
+                albums_added += 1
+            db.add(Track(
+                uid=str(uuid.uuid4()),
+                album_id=album.id,
+                path=rel,
+                artist=artist or "Неизвестный исполнитель",
+                title=title,
+                album=album_title,
+                album_artist=album_artist,
+                track_no=item.get("track_no") if isinstance(item.get("track_no"), int) else None,
+                disc_no=item.get("disc_no") if isinstance(item.get("disc_no"), int) else None,
+                year=year,
+                duration_s=item.get("duration_s") if isinstance(item.get("duration_s"), int) else None,
+                source="save",
+                acquired_at=utcnow(),
+                fingerprint=fingerprint(artist, title),
+            ))
+            known_paths.add(rel)
+            tracks_added += 1
+        await db.commit()
+    return {"albums": albums_added, "tracks": tracks_added, "skipped": skipped}
 
 
 def install_db(path: Path) -> None:

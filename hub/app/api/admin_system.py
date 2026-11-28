@@ -29,7 +29,8 @@ from app.config import get_settings
 from app.db import get_session
 from app.models import User
 from app.services import svc
-from app.version import built_at, version as app_version
+from app.version import built_at
+from app.version import version as app_version
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["system"])
@@ -353,8 +354,12 @@ async def save_import(background: BackgroundTasks, body: UploadFile = File(...),
         with_upload = bool(manifest.get("with_audio"))
         async with _save_lock:
             extracted = (0, 0)
+            indexed: dict[str, int] = {}
             if with_upload:
                 extracted = await asyncio.to_thread(saves.extract_library, tmp, overwrite=(mode == "replace"))
+                # архив с телефона базы не несёт: строки берём из library/index.json и раскладываем сканирование
+                if not DB_HUB_AVAILABLE(manifest):
+                    indexed = await saves.import_index(tmp)
             merged: dict[str, int] = {}
             if mode == "replace" and DB_HUB_AVAILABLE(manifest):
                 db_path = get_settings().db_path
@@ -383,7 +388,8 @@ async def save_import(background: BackgroundTasks, body: UploadFile = File(...),
                     await asyncio.to_thread(saves.install_config, config_inner)
                 finally:
                     config_inner.unlink(missing_ok=True)
-        log.info("save import: mode=%s, файлов %d, обложек %d, объединено %s", mode, *extracted, merged or "-")
+            log.info("save import: mode=%s, файлов %d, обложек %d, из индекса %s, объединено %s",
+                     mode, *extracted, indexed or "-", merged or "-")
     except saves.SaveError as e:
         raise HTTPException(400, str(e)) from e
     finally:
@@ -391,6 +397,8 @@ async def save_import(background: BackgroundTasks, body: UploadFile = File(...),
     background.add_task(restart_process, 1.0)
     what = "База и настройки заменены" if mode == "replace" else "Данные добавлены к текущим"
     extra = f", файлов: {extracted[0]}" if extracted[0] else ""
+    if indexed.get("tracks"):
+        extra += f", треков в библиотеке: {indexed['tracks']}"
     return MessageOut(message=f"{what}{extra}. Приложение перезапустится — войдите снова.")
 
 

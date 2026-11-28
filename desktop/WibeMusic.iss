@@ -2,7 +2,7 @@
 #define AppName "WibeMusic"
 ; build-installer.ps1 passes /DAppVersion from the root VERSION file
 #ifndef AppVersion
-  #define AppVersion "0.4.2"
+  #define AppVersion "0.4.3"
 #endif
 
 [Setup]

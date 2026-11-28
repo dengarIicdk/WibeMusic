@@ -17,7 +17,7 @@
   button:disabled { opacity:.5; }
   input[type=search] { flex:1; min-width:140px; background:var(--surface); border:1px solid var(--line); color:var(--fg); border-radius:999px; padding:8px 14px; }
   .tabs { display:flex; gap:8px; margin-top:10px; }
-  .tab { flex:1; text-align:center; padding:9px 12px; border-radius:11px; background:#101010; border:1px solid var(--line); font-size:14px; color:var(--muted); }
+  .tab { flex:1; text-align:center; padding:9px 8px; border-radius:11px; background:#101010; border:1px solid var(--line); font-size:13.5px; color:var(--muted); }
   .tab.on { background:#17332f; border-color:#1f5149; color:var(--fg); font-weight:600; }
   #syncbar { display:flex; gap:10px; align-items:center; margin-top:10px; font-size:12.5px; color:var(--muted); }
   #bar { flex:1; height:5px; background:#222; border-radius:3px; overflow:hidden; }
@@ -31,6 +31,7 @@
   .artist { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .act { flex:none; width:38px; height:38px; border-radius:999px; background:var(--surface); border:1px solid var(--line); display:grid; place-items:center; font-size:15px; }
   .act.saved { border-color:#1f5149; color:var(--accent); }
+  .badge { font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#7b8794; border:1px solid var(--line); border-radius:5px; padding:1px 5px; margin-left:6px; }
   .empty { padding:44px 24px; text-align:center; color:var(--muted); font-size:14px; line-height:1.5; }
   #player { position:fixed; left:0; right:0; bottom:0; background:var(--surface); border-top:1px solid var(--line); padding:8px 12px 14px; }
   #now { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:var(--muted); margin-bottom:6px; }
@@ -47,11 +48,13 @@
 
   <div class="tabs">
     <div class="tab on" id="tab-saved">Скачанное</div>
-    <div class="tab" id="tab-all">Вся библиотека</div>
+    <div class="tab" id="tab-all">Библиотека</div>
+    <div class="tab" id="tab-search">Поиск</div>
   </div>
 
   <div class="tools">
-    <input type="search" id="q" placeholder="Поиск" />
+    <input type="search" id="q" placeholder="Поиск в скачанном" />
+    <button class="accent hidden" id="go">Искать</button>
     <button class="accent" id="sync-start">Загрузить библиотеку</button>
     <button id="sync-stop" class="hidden">Стоп</button>
   </div>
@@ -77,11 +80,13 @@
 </div>
 
 <script>
-  let saved = [];          // треки на телефоне
-  let catalog = [];        // треки сервера (метаданные)
-  let server = "";         // адрес сервера Hub
+  let saved = [];        // треки на телефоне
+  let catalog = [];      // метаданные библиотеки сервера
+  let results = [];      // найденное в интернете (hitmox, muzofond)
+  let server = "";       // адрес сервера Hub (может быть пустым — поиск работает и без него)
   let tab = "saved";
   let syncing = false;
+  let searching = false;
 
   const list = document.getElementById("list");
   const empty = document.getElementById("empty");
@@ -92,9 +97,10 @@
   const syncbar = document.getElementById("syncbar");
   const barFill = document.querySelector("#bar i");
   const synctext = document.getElementById("synctext");
+  const goBtn = document.getElementById("go");
 
   const fmtSize = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + " ГБ" : b > 1e6 ? (b / 1e6).toFixed(0) + " МБ" : Math.round(b / 1e3) + " КБ";
-  const fmtTime = (s) => { if (!isFinite(s)) return ""; const m = Math.floor(s / 60); return m + ":" + String(Math.floor(s % 60)).padStart(2, "0"); };
+  const fmtTime = (s) => { if (!s || !isFinite(s)) return ""; const m = Math.floor(s / 60); return m + ":" + String(Math.floor(s % 60)).padStart(2, "0"); };
 
   function toast(text) {
     const el = document.createElement("div");
@@ -105,78 +111,147 @@
   }
 
   function setStat() {
-    const parts = [];
-    parts.push(saved.length ? saved.length + " скачано" : "ничего не скачано");
+    const parts = [saved.length ? saved.length + " скачано" : "ничего не скачано"];
     if (catalog.length) parts.push("библиотека: " + catalog.length);
-    stat.textContent = parts.join(" · ") + (server ? "" : " · сервер не подключён");
+    stat.textContent = parts.join(" · ");
+  }
+
+  function row(t, opts) {
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="cover">♪</span>' +
+      '<span class="meta"><div class="title"></div><div class="artist"></div></span>' +
+      '<span class="act play">▶</span>';
+    li.querySelector(".title").textContent = t.title;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    li.querySelector(".artist").textContent = t.artist + (t.album ? " · " + t.album : "");
+    if (t.provider) {
+      badge.textContent = t.provider;
+      li.querySelector(".artist").appendChild(badge);
+    }
+    if (t.duration_s) {
+      const d = document.createElement("span");
+      d.className = "badge";
+      d.textContent = fmtTime(t.duration_s);
+      li.querySelector(".artist").appendChild(d);
+    }
+    if (t.cover && t.cover.startsWith && t.cover.startsWith("/")) {
+      li.querySelector(".cover").style.backgroundImage = 'url("' + t.cover + '")';
+    } else if (t.cover) {
+      li.querySelector(".cover").style.backgroundImage = 'url("' + t.cover + '")';
+    }
+    li.querySelector(".play").addEventListener("click", (e) => { e.stopPropagation(); play(t, opts.source); });
+
+    if (opts.saved) {
+      const mark = document.createElement("span");
+      mark.className = "act saved";
+      mark.textContent = "✓";
+      mark.title = "Уже на телефоне";
+      li.appendChild(mark);
+    } else if (opts.canSave) {
+      const save = document.createElement("span");
+      save.className = "act";
+      save.textContent = "↓";
+      save.title = "Скачать на телефон";
+      save.addEventListener("click", (e) => { e.stopPropagation(); saveTrack(t, save); });
+      li.appendChild(save);
+    }
+    list.appendChild(li);
   }
 
   function render() {
     const needle = q.value.trim().toLowerCase();
+    list.innerHTML = "";
+
+    if (tab === "search") {
+      if (searching) {
+        empty.hidden = false;
+        empty.textContent = "Ищу на hitmox и muzofond…";
+        return;
+      }
+      if (!results.length) {
+        empty.hidden = false;
+        empty.innerHTML = needle
+          ? "Ничего не нашлось. Попробуйте «исполнитель название» или другие слова."
+          : "Введите запрос и нажмите «Искать».<br />Поиск идёт с телефона: сервер и ПК не нужны.";
+        return;
+      }
+      empty.hidden = true;
+      for (const t of results) {
+        row(t, { source: "stream", canSave: !saved.some((s) => s.ref === t.ref) });
+      }
+      return;
+    }
+
     const source = tab === "saved" ? saved : catalog;
     const shown = needle
       ? source.filter((t) => (t.artist + " " + t.title + " " + (t.album || "")).toLowerCase().includes(needle))
       : source;
-
-    list.innerHTML = "";
     if (!shown.length) {
       empty.hidden = false;
       empty.innerHTML = tab === "saved"
-        ? "Здесь пока пусто.<br />Найдите трек в «Всей библиотеке» и нажмите ↓ — или откройте сервер и сохраните трек из плеера."
+        ? "Здесь пока пусто.<br />Откройте «Поиск», найдите песню и нажмите ↓ — она останется на телефоне."
         : (server
-            ? "Библиотека ещё не загружена.<br />Нажмите «Загрузить библиотеку» — переносятся только названия, это быстро и почти не тратит батарею."
-            : "Сначала подключитесь к серверу: кнопка «Сменить» сверху.");
+            ? "Библиотека ещё не загружена.<br />Нажмите «Загрузить библиотеку» — переносятся только названия, это быстро."
+            : "Сервер не подключён: вкладка работает, когда есть свой сервер WibeMusic. Поиск в интернете — на соседней вкладке.");
       return;
     }
     empty.hidden = true;
-
     for (const t of shown) {
-      const li = document.createElement("li");
-      li.innerHTML = '<span class="cover">♪</span>' +
-        '<span class="meta"><div class="title"></div><div class="artist"></div></span>' +
-        '<span class="act play">▶</span>';
-      li.querySelector(".title").textContent = t.title;
-      li.querySelector(".artist").textContent = t.artist + (t.album ? " · " + t.album : "");
-      if (t.cover && t.cover.startsWith("/")) li.querySelector(".cover").style.backgroundImage = 'url("' + t.cover + '")';
-      li.querySelector(".play").addEventListener("click", (e) => { e.stopPropagation(); play(t); });
-
-      if (tab === "saved") {
-        li.addEventListener("click", () => play(t));
-      } else if (!t.saved) {
-        const save = document.createElement("span");
-        save.className = "act";
-        save.textContent = "↓";
-        save.title = "Скачать на телефон";
-        save.addEventListener("click", (e) => { e.stopPropagation(); saveTrack(t, save); });
-        li.appendChild(save);
-      } else {
-        const done = document.createElement("span");
-        done.className = "act saved";
-        done.textContent = "✓";
-        done.title = "Уже на телефоне";
-        li.appendChild(done);
-      }
-      list.appendChild(li);
+      row(t, { source: tab === "saved" ? "file" : "stream", canSave: tab === "all" && !t.saved, saved: t.saved });
     }
   }
 
-  function play(t) {
+  function play(t, kind) {
     player.classList.remove("hidden");
     document.getElementById("now-title").textContent = t.artist + " — " + t.title;
-    const src = tab === "saved" ? "/audio/" + encodeURIComponent(t.ref) : t.stream;
-    if (!src) { toast("Нет адреса потока"); return; }
+    let src = null;
+    if (kind === "file") src = "/audio/" + encodeURIComponent(t.ref);
+    else if (kind === "stream") src = t.url || t.stream;
+    if (!src) { toast("Нет ссылки на поток"); return; }
     audio.src = src;
-    audio.play().catch(() => toast("Не удалось запустить — возможно, сервер недоступен"));
+    audio.play().catch(() => toast("Не удалось воспроизвести — источник недоступен"));
   }
 
   function saveTrack(t, node) {
-    if (!window.WibeMusicNative) { toast("Сохранение доступно в приложении"); return; }
     node.textContent = "…";
+    if (t.url) {
+      // найденное в интернете: качает сам телефон
+      const params = new URLSearchParams({
+        ref: t.ref || "", url: t.url, provider: t.provider || "", artist: t.artist, title: t.title,
+        album: t.album || "", duration_s: t.duration_s || "", page: t.page || "", cover: t.cover || "",
+      });
+      fetch("/api/save?" + params.toString()).then(() => {
+        toast("Скачиваю: " + t.title);
+        node.textContent = "↓";
+        setTimeout(loadDevices, 3000);
+      }).catch(() => { node.textContent = "↓"; toast("Не удалось начать скачивание"); });
+      return;
+    }
+    // трек с сервера: скачивает приложение через мост
+    if (!window.WibeMusicNative) { toast("Сохранение доступно в приложении"); node.textContent = "↓"; return; }
     window.WibeMusicNative.saveTrack(JSON.stringify({
       ref: t.ref, artist: t.artist, title: t.title, album: t.album, duration_s: t.duration_s,
       cover_url: t.album_id ? server + "/api/library/albums/" + t.album_id + "/cover" : null,
     }));
     setTimeout(loadDevices, 2500);
+  }
+
+  async function doSearch() {
+    const query = q.value.trim();
+    if (query.length < 2) { toast("Минимум два символа"); return; }
+    searching = true;
+    render();
+    try {
+      const res = await fetch("/api/search?q=" + encodeURIComponent(query), { cache: "no-store" });
+      const data = await res.json();
+      results = data.items || [];
+    } catch (e) {
+      results = [];
+      toast("Поиск не удался: нет сети?");
+    }
+    searching = false;
+    render();
   }
 
   // --- состояние, синхронизация, списки ---------------------------------------------------------
@@ -189,7 +264,7 @@
       const sync = data.sync || {};
       syncing = !!sync.syncing;
       syncbar.classList.toggle("hidden", !syncing && !sync.error);
-      document.getElementById("sync-start").classList.toggle("hidden", syncing);
+      document.getElementById("sync-start").classList.toggle("hidden", syncing || tab !== "all");
       document.getElementById("sync-stop").classList.toggle("hidden", !syncing);
       document.getElementById("sync-start").disabled = !server;
       if (sync.total > 0) {
@@ -214,7 +289,7 @@
       const data = await res.json();
       saved = data.tracks || [];
       setStat();
-      if (tab === "saved") render();
+      if (tab !== "search") render();
     } catch (e) {
       stat.textContent = "Локальная библиотека недоступна";
     }
@@ -236,16 +311,23 @@
 
   function switchTab(next) {
     tab = next;
-    document.getElementById("tab-saved").classList.toggle("on", tab === "saved");
-    document.getElementById("tab-all").classList.toggle("on", tab === "all");
-    document.getElementById("save-tools").classList.toggle("hidden", tab === "all");
-    q.placeholder = tab === "saved" ? "Поиск в скачанном" : "Поиск по всей библиотеке";
+    for (const name of ["saved", "all", "search"]) {
+      document.getElementById("tab-" + name).classList.toggle("on", tab === name);
+    }
+    document.getElementById("save-tools").classList.toggle("hidden", tab !== "saved");
+    goBtn.classList.toggle("hidden", tab !== "search");
+    document.getElementById("sync-start").classList.toggle("hidden", tab !== "all" || syncing);
+    q.placeholder = tab === "saved" ? "Поиск в скачанном"
+      : tab === "all" ? "Поиск по библиотеке" : "Исполнитель или песня";
     if (tab === "all") loadCatalog(); else render();
   }
 
   document.getElementById("tab-saved").addEventListener("click", () => switchTab("saved"));
   document.getElementById("tab-all").addEventListener("click", () => switchTab("all"));
-  q.addEventListener("input", () => tab === "all" ? loadCatalog() : render());
+  document.getElementById("tab-search").addEventListener("click", () => switchTab("search"));
+  goBtn.addEventListener("click", doSearch);
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter" && tab === "search") doSearch(); });
+  q.addEventListener("input", () => { if (tab !== "search") (tab === "all" ? loadCatalog() : render()); });
 
   document.getElementById("sync-start").addEventListener("click", async () => {
     await fetch("/api/sync?action=start", { cache: "no-store" });
@@ -275,20 +357,16 @@
   audio.addEventListener("pause", () => window.WibeMusicNative && window.WibeMusicNative.setPlaying(false));
   audio.addEventListener("ended", () => window.WibeMusicNative && window.WibeMusicNative.setPlaying(false));
 
-  // пока идёт выгрузка, раз в секунду обновляем прогресс; в простое страница ничего не делает
+  // пока идёт выгрузка каталога — раз в секунду прогресс; в простое страница ничего не делает
   async function tick() {
     const sync = await loadState();
-    if (sync && sync.syncing) {
-      setTimeout(tick, 1000);
-    } else if (tab === "all") {
-      loadCatalog();
-    }
+    if (sync && sync.syncing) setTimeout(tick, 1000);
+    else if (tab === "all") loadCatalog();
   }
 
   (async function boot() {
     await loadState();
     await loadDevices();
-    if (tab === "all") await loadCatalog();
     tick();
   })();
 </script>
