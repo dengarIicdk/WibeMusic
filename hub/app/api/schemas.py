@@ -195,6 +195,24 @@ class TrackSourceOut(BaseModel):
     acquired_at: datetime
 
 
+class BulkTrackOut(BaseModel):
+    """Одна строка выгрузки библиотеки для телефона: ref тот же, что принимает /api/listen/stream."""
+    ref: str
+    artist: str
+    title: str
+    album: str | None = None
+    album_id: int | None = None
+    duration_s: int | None = None
+    year: int | None = None
+    track_no: int | None = None
+
+
+class BulkTracksOut(BaseModel):
+    total: int
+    offset: int
+    items: list[BulkTrackOut]
+
+
 class LibAlbumOut(BaseModel):
     id: int
     uid: str

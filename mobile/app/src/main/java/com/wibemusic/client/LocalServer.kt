@@ -72,7 +72,7 @@ class LocalServer(private val context: Context, private val store: OfflineStore)
                 val path = target.substringBefore('?')
                 val query = queryParams(target)
                 val out = BufferedOutputStream(sock.getOutputStream())
-                if (method != "GET" && method != "HEAD") {
+                if (method != "GET" && method != "HEAD" && !(method == "POST" && path == "/api/sync")) {
                     writeText(out, 405, "Method Not Allowed", "{}")
                     return
                 }
@@ -80,6 +80,9 @@ class LocalServer(private val context: Context, private val store: OfflineStore)
                     path == "/" || path == "/index.html" -> serveAsset(out, "offline.html", "text/html; charset=utf-8")
                     path == "/healthz" || path == "/api/ping" -> writeText(out, 200, "OK", """{"status":"ok"}""")
                     path == "/api/tracks" -> writeText(out, 200, "OK", tracksJson())
+                    path == "/api/state" -> writeText(out, 200, "OK", stateJson())
+                    path == "/api/catalog" -> writeText(out, 200, "OK", catalogJson(query["q"] ?: ""))
+                    path == "/api/sync" -> writeText(out, 200, "OK", syncAction(query["action"] ?: ""))
                     path.startsWith("/audio/") -> serveFile(out, store.byRef(decode(path.removePrefix("/audio/")))?.file,
                         rangeHeader)
                     path == "/audio" -> serveFile(out, store.byRef(query["ref"] ?: "")?.file, rangeHeader)
@@ -109,6 +112,48 @@ class LocalServer(private val context: Context, private val store: OfflineStore)
             }
         }
         return """{"tracks":[$items],"bytes":${store.totalBytes()}}"""
+    }
+
+    /** Состояние для страницы: адрес сервера, размеры кэша и прогресс выгрузки каталога. */
+    private fun stateJson(): String {
+        val prefs = context.getSharedPreferences("wibemusic", Context.MODE_PRIVATE)
+        val server = prefs.getString("server_url", "") ?: ""
+        val device = """{"saved":${store.all().size},"bytes":${store.totalBytes()},"server":"${escape(server)}"}"""
+        val catalog = CatalogSync.stateJson(context)
+        return """{"device":$device,"sync":$catalog}"""
+    }
+
+    /** Поиск по выгруженному каталогу сервера — работает без интернета, но играть трек будет с сервера. */
+    private fun catalogJson(query: String): String {
+        val prefs = context.getSharedPreferences("wibemusic", Context.MODE_PRIVATE)
+        val server = (prefs.getString("server_url", "") ?: "").trimEnd('/')
+        val saved = store.all().map { it.ref }.toHashSet()
+        val items = store.searchCatalog(query).joinToString(",") { t ->
+            buildString {
+                append('{')
+                append("\"ref\":\"").append(escape(t.ref)).append("\",")
+                append("\"artist\":\"").append(escape(t.artist)).append("\",")
+                append("\"title\":\"").append(escape(t.title)).append("\",")
+                append("\"album\":").append(t.album?.let { "\"${escape(it)}\"" } ?: "null").append(',')
+                append("\"duration_s\":").append(t.durationS ?: 0).append(',')
+                append("\"album_id\":").append(t.albumId ?: 0).append(',')
+                append("\"saved\":").append(saved.contains(t.ref)).append(',')
+                append("\"stream\":\"").append(escape(CatalogSync.streamUrl(server, t.ref))).append("\"")
+                append('}')
+            }
+        }
+        return """{"total":${store.catalogCount()},"items":[$items]}"""
+    }
+
+    /** Старт/стоп выгрузки каталога из интерфейса и из уведомления. */
+    private fun syncAction(action: String): String {
+        val prefs = context.getSharedPreferences("wibemusic", Context.MODE_PRIVATE)
+        val server = (prefs.getString("server_url", "") ?: "").trimEnd('/')
+        when (action) {
+            "start" -> if (server.isNotEmpty()) SyncService.start(context, server)
+            "stop" -> SyncService.stop(context)
+        }
+        return CatalogSync.stateJson(context)
     }
 
     private fun serveAsset(out: OutputStream, name: String, type: String) {

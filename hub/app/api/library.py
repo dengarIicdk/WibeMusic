@@ -15,6 +15,8 @@ from app.api.schemas import (
     AlbumCreateIn,
     AlbumMergeIn,
     AlbumPatchIn,
+    BulkTrackOut,
+    BulkTracksOut,
     LibAlbumOut,
     LibTrackOut,
     StarIn,
@@ -102,6 +104,28 @@ async def create_album(body: AlbumCreateIn, user: User = Depends(current_user), 
     s.add(a)
     await s.flush()
     return await album_out(s, a, with_tracks=True)
+
+
+@router.get("/api/library/bulk", response_model=BulkTracksOut)
+async def bulk_tracks(offset: int = 0, limit: int = Query(500, ge=1, le=2000), since: int | None = None,
+                     user: User = Depends(current_user),
+                     s: AsyncSession = Depends(get_session, scope="function")):
+    """Вся библиотека страницами — для офлайн-каталога на телефоне.
+
+    Отдаёт только метаданные (без файлов и картинок), поэтому полная библиотека на 5 тысяч треков — это
+    несколько сот килобайт JSON. `ref` такой же, какой принимает `/api/listen/stream`: телефон может и играть
+    трек прямо с сервера, и скачать его себе. `since` (id трека) — докачка только новых строк.
+    """
+    base = select(Track).where(Track.nd_song_id.is_not(None))
+    if since is not None:
+        base = base.where(Track.id > since)
+    total = (await s.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
+    rows = (await s.execute(base.order_by(Track.id).offset(offset).limit(limit))).scalars().all()
+    return BulkTracksOut(total=total, offset=offset, items=[
+        BulkTrackOut(ref=f"nd:{t.nd_song_id}", artist=t.artist, title=t.title, album=t.album,
+                     album_id=t.album_id, duration_s=t.duration_s, year=t.year, track_no=t.track_no)
+        for t in rows
+    ])
 
 
 @router.get("/api/library/track-source", response_model=TrackSourceOut)

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +60,12 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         onBackPressedDispatcher.addCallback(this, backCallback)
         store = OfflineStore.get(this)
+        // Android 13+: без разрешения служба играет, но уведомление о выгрузке библиотеки не покажется
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 90)
+        }
         showStart()
     }
 
@@ -244,6 +251,8 @@ class MainActivity : AppCompatActivity() {
                 if (error == null) {
                     rememberServer(value)
                     prefs.edit().putString(KEY_MODE, MODE_SERVER).apply()
+                    // библиотека тянется сама и в фоне: списки на телефоне сразу как на ПК
+                    SyncService.start(this, value)
                     openWeb(value, header = value.removePrefix("https://").removePrefix("http://"),
                         changeAction = { showServerSetup(prefill = value) })
                 } else {
@@ -361,6 +370,21 @@ class MainActivity : AppCompatActivity() {
         fun importSave() {
             main.post { pickImport() }
         }
+
+        /** Выгрузка всей библиотеки сервера в локальный каталог (только метаданные, в фоне). */
+        @JavascriptInterface
+        fun syncCatalog() {
+            val url = prefs.getString(KEY_URL, null)
+            if (!url.isNullOrBlank()) main.post { SyncService.start(this@MainActivity, url) }
+        }
+
+        @JavascriptInterface
+        fun stopSync() {
+            main.post { SyncService.stop(this@MainActivity) }
+        }
+
+        @JavascriptInterface
+        fun catalogState(): String = CatalogSync.stateJson(this@MainActivity)
 
         @JavascriptInterface
         fun reload() {
