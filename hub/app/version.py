@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-FALLBACK = "0.2.0"
+FALLBACK = "0.4.0"
 
 
 def version_file() -> Path | None:

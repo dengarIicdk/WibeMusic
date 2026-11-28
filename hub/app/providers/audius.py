@@ -15,7 +15,7 @@ from pathlib import Path
 import httpx
 
 from app.config import AudiusCfg
-from app.net import RateLimiter, make_client, request_with_backoff
+from app.net import RateLimiter, make_client, provider_proxy, request_with_backoff
 from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
 from app.providers.hitmoz import ProgressCb, download_audio
 
@@ -62,7 +62,7 @@ class AudiusProvider:
     def __init__(self, cfg: AudiusCfg, client: httpx.AsyncClient | None = None):
         self.cfg = cfg
         self._own_client = client is None
-        self.client = client or make_client()
+        self.client = client or make_client(proxy=provider_proxy("audius"))
         self.limiter = RateLimiter(cfg.rate_per_sec)
         self._host: str | None = None
         self._checked_at = 0.0

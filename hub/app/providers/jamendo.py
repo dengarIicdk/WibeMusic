@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from app.config import JamendoCfg
-from app.net import RateLimiter, make_client, request_with_backoff
+from app.net import RateLimiter, make_client, provider_proxy, request_with_backoff
 from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
 from app.providers.hitmoz import ProgressCb, download_audio
 
@@ -60,7 +60,7 @@ class JamendoProvider:
             raise ProviderUnavailable("jamendo: не задан sources.jamendo.client_id")
         self.cfg = cfg
         self._own_client = client is None
-        self.client = client or make_client()
+        self.client = client or make_client(proxy=provider_proxy("jamendo"))
         self.limiter = RateLimiter(cfg.rate_per_sec)
         self._health: dict = {"provider": self.name, "ok": False, "error": None}
 

@@ -1,0 +1,161 @@
+# WibeMusic на VPS: только то, что нужно для стриминга и поиска.
+#   caddy      — HTTPS/Let's Encrypt и прокси на hub (единственный сервис с портами наружу)
+#   navidrome  — библиотека и воспроизведение
+#   hub        — поиск, скачивание, PWA (веб-интерфейс)
+#   youtube-pot— PO-токены для yt-dlp (internal, без портов)
+#
+# Чего здесь НЕТ и почему (всё это осталось в корневом docker-compose.yml для ПК с GPU):
+#   embedder   — ML-векторы для миксов: ~3–4 ГБ RAM и NVIDIA GPU. Без него миксы строятся по метаданным.
+#   tunnel     — обратный SSH-туннель нужен только когда приложение живёт на домашнем ПК.
+#   slskd      — Soulseek: включается профилем `soulseek` (по умолчанию выключен, рабочие — обычные источники).
+#
+# Запуск:  docker compose -f deploy/docker-compose.yml --env-file .env up -d --build
+name: wibemusic
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: wibemusic_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"  # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. music.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data   # сертификаты Let's Encrypt: не терять, иначе лимиты ACME
+      - caddy-config:/config
+    mem_limit: 192m
+    depends_on:
+      hub:
+        condition: service_healthy
+      navidrome:
+        condition: service_started
+    logging: *logging
+
+  navidrome:
+    image: deluan/navidrome:0.64.2
+    container_name: wibemusic_navidrome
+    restart: unless-stopped
+    # наружу порт не публикуется: к нему ходит только hub внутри compose-сети
+    expose:
+      - "4533"
+    environment:
+      ND_CONFIGFILE: /config/navidrome.toml
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_DEFAULTLANGUAGE: ru
+      ND_LASTFM_LANGUAGE: ru
+      ND_SCANSCHEDULE: 6h
+      ND_SCANNER_WATCHERENABLED: "false"
+      ND_AUTOIMPORTPLAYLISTS: "false"
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      ND_ENABLESHARING: "true"
+      ND_LOGLEVEL: info
+      ND_SUBSONIC_DEFAULTREPORTREALPATH: "true"
+      ND_BACKUP_PATH: /backups
+      ND_BACKUP_SCHEDULE: "30 4 * * *"
+      ND_BACKUP_COUNT: "7"
+      ND_PASSWORDENCRYPTIONKEY: ${ND_PASSWORDENCRYPTIONKEY:?set ND_PASSWORDENCRYPTIONKEY in .env}
+    volumes:
+      - navidrome-data:/data
+      - ../navidrome/navidrome.toml:/config/navidrome.toml:ro
+      - ${MUSIC_ROOT:?set MUSIC_ROOT in .env}/library:/music:ro
+      - ${MUSIC_ROOT}/.backups/navidrome:/backups
+    mem_limit: 512m
+    logging: *logging
+
+  hub:
+    build:
+      context: ..
+      dockerfile: hub/Dockerfile
+    image: wibemusic-hub:local
+    container_name: wibemusic_hub
+    restart: unless-stopped
+    depends_on:
+      navidrome:
+        condition: service_started
+      youtube-pot:
+        condition: service_healthy
+    expose:
+      - "8080"  # Caddy проксирует сюда; напрямую порт не публикуется
+    env_file: ../.env
+    environment:
+      MUSIC_ROOT: /music
+      DATA_DIR: /data
+      CONFIG_FILE: /config/config.yaml
+      NAVIDROME_URL: http://navidrome:4533
+      YTDLP_POT_BASE_URL: http://youtube-pot:4416
+      YTDLP_CACHE_DIR: /data/yt-dlp-cache
+      # одно воркер-соединение: слабый VPS не тянет несколько копий процесса
+      WEB_CONCURRENCY: "1"
+    volumes:
+      - hub-data:/data
+      - ${MUSIC_ROOT}:/music
+      - ../config.yaml:/config/config.yaml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # 1 ГБ хватает hub без embedder: питон + httpx + sqlite. Превышение — мгновенная смерть процесса,
+    # а не OOM всего VPS (см. docs/DEPLOY-VPS.md).
+    mem_limit: ${HUB_MEM_LIMIT:-1g}
+    logging: *logging
+
+  youtube-pot:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    container_name: wibemusic_youtube_pot
+    restart: unless-stopped
+    init: true
+    expose:
+      - "4416"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4416/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 256m
+    logging: *logging
+
+  # Soulseek (по желанию). Включается профилем: COMPOSE_PROFILES=soulseek в .env
+  # и SLSKD_* значениями. Ресурсов почти не требует (idle ~40 МБ), но и не обязателен для стриминга.
+  slskd:
+    image: slskd/slskd:0.26.2
+    profiles: [soulseek]
+    restart: unless-stopped
+    environment:
+      SLSKD_SLSK_USERNAME: ${SLSKD_SLSK_USERNAME:-}
+      SLSKD_SLSK_PASSWORD: ${SLSKD_SLSK_PASSWORD:-}
+      SLSKD_SLSK_PORT: ${SLSKD_SLSK_PORT:-2271}
+      SLSKD_SLSK_CONNECTION_TIMEOUT: ${SLSKD_SLSK_CONNECTION_TIMEOUT:-5000}
+      SLSKD_API_KEY: "role=ReadWrite;${SLSKD_API_KEY:-}"
+      SLSKD_DOWNLOADS_DIR: /downloads
+    expose:
+      - "5030"
+    volumes:
+      - slskd-data:/app
+      - soulseek-downloads:/downloads
+    mem_limit: 256m
+    logging: *logging
+
+volumes:
+  navidrome-data:
+  hub-data:
+  caddy-data:
+  caddy-config:
+  slskd-data:
+  soulseek-downloads:

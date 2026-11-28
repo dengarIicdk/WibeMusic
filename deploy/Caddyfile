@@ -1,0 +1,48 @@
+# Caddy для WibeMusic на VPS: сертификат Let's Encrypt сам, HTTP/2 и HTTP/3, прокси на hub.
+# Домен и почта ACME приходят из .env (DOMAIN, ACME_EMAIL) — см. docs/DEPLOY-VPS.md.
+{
+	email {$ACME_EMAIL}
+	# без почты Let's Encrypt всё равно выдаст сертификат, просто не пришлёт письмо об истечении
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Заголовки безопасности. Приложение — PWA, чужих iframe не вставляет.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Загрузки в библиотеку (аудио с телефона) и обложки: тело запроса больше стандартного.
+	request_body {
+		max_size 700MB
+	}
+
+	# Потоковое аудио и SSE-события: без буферизации, иначе плеер ждёт весь файл,
+	# а интерфейс — все события сразу.
+	reverse_proxy hub:8080 {
+		flush_interval -1
+		transport http {
+			read_timeout 0
+			write_timeout 0
+			dial_timeout 10s
+		}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+	}
+
+	# Логи в общий stdout контейнера (docker compose logs -f caddy)
+	log {
+		output stdout
+		format console
+		level WARN
+	}
+}
+
+# HTTP→HTTPS Caddy делает сам: блок выше слушает 443 (и 80 для ACME/редиректа).

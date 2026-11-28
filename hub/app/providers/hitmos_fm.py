@@ -24,13 +24,14 @@ import httpx
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from app.config import HitmosFmCfg
-from app.net import RateLimiter, make_client, request_with_backoff
+from app.net import RateLimiter, make_client, provider_proxy, request_with_backoff
 from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
 from app.providers.hitmoz import HEALTH_TTL_S, ProgressCb, abs_url, download_audio, parse_duration
 
 log = logging.getLogger(__name__)
 
 MAX_PARALLEL_DOWNLOADS = 2
+DOMAIN_DOWN_S = 1800  # зеркало, которое молчит, не пробуем полчаса
 _PUSH_RE = re.compile(r"self\.__next_f\.push\(")
 _SONG_RE = re.compile(r"/song/(\d+)")
 _ARTIST_RE = re.compile(r"/artist/(\d+)")
@@ -151,7 +152,7 @@ class HitmosFmProvider:
     def __init__(self, cfg: HitmosFmCfg, client: httpx.AsyncClient | None = None):
         self.cfg = cfg
         self._own_client = client is None
-        self.client = client or make_client()
+        self.client = client or make_client(proxy=provider_proxy("hitmos_fm"))
         self.limiter = RateLimiter(cfg.rate_per_sec)
         self.download_sem = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
         self.retries = 3
@@ -161,18 +162,26 @@ class HitmosFmProvider:
         self._checked_at = 0.0
         self._health: dict = {"provider": self.name, "domain": None, "ok": False, "latency_ms": None}
         self._base_lock = asyncio.Lock()
+        self._domain_down: dict[str, float] = {}  # зеркало -> до какого времени его не пробуем
 
     async def _check_domains(self) -> str:
         errors: list[str] = []
-        for domain in self.cfg.domains:
+        # Зеркало, которое только что не ответило, не пробуется `DOMAIN_DOWN_S` секунд: иначе каждый проход
+        # по списку платит его таймаут, хотя живое зеркало ответило бы сразу.
+        now = time.monotonic()
+        self._domain_down = {d: t for d, t in getattr(self, "_domain_down", {}).items() if t > now}
+        alive = [d for d in self.cfg.domains if self._domain_down.get(d, 0.0) <= now] or list(self.cfg.domains)
+        for domain in alive:
             url = domain if "://" in domain else f"https://{domain}/"
             t0 = time.monotonic()
             try:
                 resp = await request_with_backoff(self.client, "GET", url, limiter=self.limiter, retries=0)
             except httpx.HTTPError as e:
+                self._domain_down[domain] = time.monotonic() + DOMAIN_DOWN_S
                 errors.append(f"{domain}: {e!r}")
                 continue
             if resp.status_code != 200:
+                self._domain_down[domain] = time.monotonic() + DOMAIN_DOWN_S
                 errors.append(f"{domain}: HTTP {resp.status_code}")
                 continue
             base = _origin(str(resp.url))

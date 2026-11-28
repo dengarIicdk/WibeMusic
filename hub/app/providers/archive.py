@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import ArchiveCfg
-from app.net import RateLimiter, make_client, request_with_backoff
+from app.net import RateLimiter, make_client, provider_proxy, request_with_backoff
 from app.providers.base import Candidate, ProviderError, StreamSource, TrackQuery
 from app.providers.hitmoz import ProgressCb, download_audio, parse_duration
 
@@ -113,7 +113,7 @@ class ArchiveProvider:
     def __init__(self, cfg: ArchiveCfg, client: httpx.AsyncClient | None = None):
         self.cfg = cfg
         self._own_client = client is None
-        self.client = client or make_client()
+        self.client = client or make_client(proxy=provider_proxy("archive"))
         self.limiter = RateLimiter(cfg.rate_per_sec)
         self._meta: dict[str, tuple[float, dict | None]] = {}
         self._health: dict = {"provider": self.name, "ok": False, "error": None}

@@ -1,0 +1,117 @@
+# WibeMusic на VPS: config.yaml для минимального стека (hub + navidrome + youtube-pot).
+# Копируется в корень репозитория: cp deploy/config.vps.yaml config.yaml
+# Здесь только то, что отличается от config.example.yaml: бюджеты источников под слабое железо и порядок,
+# при котором один упавший парсер не задерживает поиск.
+
+sources:
+  # На сервере вне РФ цензурных правок в YouTube нет: официальный YouTube Music идёт первым — у него самый
+  # широкий каталог и один хост, который не переезжает на новый домен.
+  # rutube — самый живучий источник с российского IP (открытый JSON API), поэтому он сразу после YouTube
+  ru: [ytdlp, yt_reupload, rutube, hitmoz, muzofond, hitmos_fm, audius, archive]
+  default: [ytdlp, rutube, hitmoz, muzofond, audius, archive]
+  # SoundCloud с сервера обычно работает (его блокируют у российских провайдеров): включён по умолчанию,
+  # выключается одной кнопкой («Ещё» → «Сеть» → «Источники»).
+  # blocked: [soundcloud]  # раскомментируйте, если у вашего провайдера он таймаутит
+  uploaded_before: {soundcloud: 2026-05-01}
+  download_fallback: [audius, archive]
+  reuploads: [yt_reupload]
+  blocked: []
+  # Общий бюджет поиска на один трек: упавший сайт не держит всю очередь.
+  search_budget_s: 35
+  # Все источники спрашиваются одновременно: поиск = максимум из таймаутов, а не их сумма.
+  parallel: true
+
+# Домены-зеркала парсеров. Меняются без пересборки: правится этот файл и делаетcя `docker compose restart hub`.
+hitmoz:
+  # живое зеркало первым; зеркало, которое не ответило, пропускается 30 минут
+  domains: [ru.hitmox.net, ru.hitmoz.org, hitmoz.org, hitmos.me]
+  rate_per_sec: 1.0
+  max_parallel_downloads: 1
+
+hitmos_fm:
+  domains: [rus.hitmos.fm, hitmos.fm]
+  rate_per_sec: 1.0
+
+muzofond:
+  domains: [muzofond.fm, muzofond.org]
+  rate_per_sec: 1.0
+  max_parallel_downloads: 1
+
+# Бюджеты на источник. ytdlp (YouTube Music) сам по себе медленный: извлечение ссылки — секунды,
+# поэтому у него бюджет больше, чем у HTML-парсеров.
+providers:
+  ytdlp: {search_timeout_s: 25, miss_cache_s: 300}
+  yt_reupload: {search_timeout_s: 20, miss_cache_s: 300}
+  rutube: {search_timeout_s: 5, miss_cache_s: 600}
+  hitmoz: {search_timeout_s: 4, miss_cache_s: 900}
+  muzofond: {search_timeout_s: 4, miss_cache_s: 900}
+  hitmos_fm: {search_timeout_s: 4, miss_cache_s: 900}
+  soundcloud: {search_timeout_s: 12, miss_cache_s: 300}
+  # Прокси только для источника: например YouTube через VPN, MP3-сайты напрямую.
+  # ytdlp: {search_timeout_s: 25, proxy: "socks5://127.0.0.1:1080"}
+  audius: {search_timeout_s: 8, miss_cache_s: 300}
+  archive: {search_timeout_s: 10, miss_cache_s: 900}
+
+# Soulseek (slskd) — необязательный, но лёгкий (idle ~40 МБ) источник lossless для скачивания в библиотеку.
+# Включается тремя значениями в .env плюс COMPOSE_PROFILES=soulseek. В скачивании он спрашивается ПЕРВЫМ
+# (до парсеров): файл лучше по качеству. Для прослушивания не используется никогда — очередь у пира
+# идёт секундами-минутами, играть это не должно.
+soulseek:
+  format: flac
+  min_mp3_bitrate_kbps: 320
+  max_file_mb: 200
+  search_timeout_s: 4      # на один вариант запроса; сайт/пир не держит поиск дольше
+  transfer_timeout_s: 90   # вместе с очередью у пира
+  parallel_transfers: 2    # на VPS меньше, чем в локальной сети: 1 vCPU и общий канал
+
+# Rutube: открытый JSON API, файл через yt-dlp, звук извлекается ffmpeg-ом.
+rutube:
+  api_url: https://rutube.ru/api
+  rate_per_sec: 1.0
+  max_parallel: 1
+  max_duration_s: 900
+
+# yt-dlp: один поток, спокойный темп — VPS не должен упираться в CPU и не должен ловить блокировку YouTube.
+ytdlp:
+  prefer_original_codec: true
+  search_prefix: "ytsearch5:"
+  max_parallel: 1
+  sleep_requests_s: 0.5
+  sleep_downloads_s: 2.0
+  refusal_cooldown_s: 1800
+
+# Две задачи параллельно: больше на 1 vCPU не помогает, а память ест.
+jobs:
+  workers: 2
+  max_attempts: 4
+
+matching:
+  enrich_top_n: 2
+  artist_min_ratio: 0.90
+  duration_tolerance_s: 3
+
+catalog:
+  deezer_rate: { requests: 45, per_seconds: 5 }
+  # второй каталог метаданных: добирает треки, когда Deezer пуст (файл ищут обычные источники)
+  musicbrainz: true
+  ttl_artist_s: 604800
+  ttl_album_s: 604800
+  ttl_search_s: 86400
+
+library:
+  trash_days: 14
+  backup_hour: 4
+
+mixes:
+  taste_model: v2
+  taste_shadow: false
+  size: 40
+  reserve: 10
+
+uploads:
+  max_file_mb: 300
+
+# Сеть: если источники в РФ тормозят, укажите здесь прокси. Меняется из приложения («Ещё» → «Сеть»).
+net:
+  proxy: ""
+  proxy_hosts: "*"

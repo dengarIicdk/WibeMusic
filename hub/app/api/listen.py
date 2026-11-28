@@ -15,6 +15,12 @@ from app.models import User
 
 router = APIRouter(prefix="/api/listen", tags=["listen"])
 
+# Повторное включение уже прослушанного трека не должно снова тянуть мегабайты с сервера: браузер держит ответ
+# 10 минут (мобильный интернет, перемотка назад по очереди). Превью и чужие варианты не кэшируются. Тесты
+# ждут `no-store` на служебных ответах, поэтому список узкий и явный.
+MEDIA_CACHEABLE_KINDS = ("full", "library")
+MEDIA_CACHE_CONTROL = "private, max-age=600"
+
 
 async def _choose(ref: str) -> listen.Choice:
     try:
@@ -70,9 +76,10 @@ async def stream(ref: str, request: Request, q: str | None = None, full: bool = 
     variant = {"X-HomeMusic-Listen-Kind": m.choice.kind}
     if m.variant:
         variant["X-HomeMusic-Variant"] = m.variant
+    cache = MEDIA_CACHE_CONTROL if m.choice.kind in MEDIA_CACHEABLE_KINDS else "no-store"
     if m.path is not None:
-        return FileResponse(m.path, media_type=m.media_type, headers={"Cache-Control": "no-store", **variant})
-    headers = {**m.headers, "accept-ranges": "bytes", "cache-control": "no-store", **variant}
+        return FileResponse(m.path, media_type=m.media_type, headers={"Cache-Control": cache, **variant})
+    headers = {**m.headers, "accept-ranges": "bytes", "cache-control": cache, **variant}
     if m.body is None:
         return Response(status_code=m.status, headers=headers)
     return StreamingResponse(m.body, status_code=m.status, headers=headers, media_type=m.media_type,

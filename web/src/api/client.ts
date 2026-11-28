@@ -41,6 +41,7 @@ import type {
   MixTodayOut,
   BackupOut,
   BackupsOut,
+  SavePreviewOut,
   LogOut,
   NetworkOut,
   OkOut,
@@ -88,6 +89,7 @@ import type {
   StatsOut,
   WaveStartIn,
   NetStatusOut,
+  SourcesOut,
   WaveScriptsOut
 } from './types';
 
@@ -325,6 +327,18 @@ export const api = {
   // «Ещё»: резервные копии базы
   backups: (signal?: AbortSignal) => request<BackupsOut>('GET', '/api/system/backups', { signal }),
   createBackup: () => request<BackupOut>('POST', '/api/system/backups'),
+  // Сохранение в один .zip: ссылка на скачивание (куки уходят с навигацией) и потоковая загрузка архива
+  exportSaveUrl: (withAudio: boolean) => `/api/system/save/export?with_audio=${withAudio ? 1 : 0}`,
+  previewSave: (file: File) => {
+    const form = new FormData();
+    form.append('body', file, file.name);
+    return request<SavePreviewOut>('POST', '/api/system/save/preview', { form });
+  },
+  importSave: (file: File, mode: 'replace' | 'merge') => {
+    const form = new FormData();
+    form.append('body', file, file.name);
+    return request<{ ok: boolean; message: string }>('POST', `/api/system/save/import?mode=${mode}`, { form });
+  },
   restoreBackup: (name: string) =>
     request<{ ok: boolean; message: string; previous: string }>('POST', `/api/system/backups/${enc(name)}/restore`),
 
@@ -434,6 +448,10 @@ export const api = {
     request<{ sources?: Record<string, string>; apk?: boolean }>('GET', '/healthz', { signal }),
   netProxy: (proxy: string, hosts: string) =>
     request<NetStatusOut>('POST', '/api/net/proxy', { json: { proxy, hosts } }),
+  netSources: (signal?: AbortSignal) => request<SourcesOut>('GET', '/api/net/sources', { signal }),
+  netSaveSources: (items: { name: string; enabled?: boolean; proxy?: string }[], order?: string[]) =>
+    request<SourcesOut>('POST', '/api/net/sources', { json: { items, order } }),
+  netResetSources: () => request<SourcesOut>('POST', '/api/net/sources/reset'),
   tasteOnboarding: (q?: string, signal?: AbortSignal) =>
     request<TasteOnboardingOut>('GET', withQuery('/api/taste/onboarding', { q }), { signal }),
   pickArtists: (artist_refs: string[]) => request<MixSettingsOut>('POST', '/api/taste/artists', { json: { artist_refs } }),

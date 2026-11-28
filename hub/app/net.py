@@ -215,18 +215,55 @@ def proxy_for_domains(*domains: str) -> str | None:
     return None
 
 
+def provider_proxy(name: str) -> str | None:
+    """Прокси только для этого источника: `providers.<name>.proxy` в config.yaml (меняется из приложения
+    без перезапуска). Пусто — общий прокси (`.env` OUTBOUND_PROXY или `net.proxy`).
+
+    Смысл: YouTube и заблокированный сайт пускаются через VPN, а остальные файлы идут напрямую — весь
+    трафик сервера гонять через туннель не нужно."""
+    try:
+        cfg = get_settings().cfg.providers.get(name)
+        own = (cfg.proxy or "").strip() if cfg is not None else ""
+    except Exception:  # настройки ещё не загружены (тесты, ранние вызовы)
+        own = ""
+    if own:
+        return own
+    return proxy_for_host(_host_of(name))
+
+
+# Домены источников, чтобы общий прокси из .env (`OUTBOUND_PROXY_HOSTS=youtube.com,…`) работал
+# и там, где источник задан именем, а не доменом.
+PROVIDER_HOSTS: dict[str, str] = {
+    "hitmoz": "hitmoz.org",
+    "hitmos_fm": "hitmos.fm",
+    "muzofond": "muzofond.fm",
+    "ytdlp": "youtube.com",
+    "yt_reupload": "youtube.com",
+    "soundcloud": "soundcloud.com",
+    "rutube": "rutube.ru",
+    "audius": "audius.co",
+    "archive": "archive.org",
+    "jamendo": "jamendo.com",
+}
+
+
+def _host_of(name: str) -> str:
+    return PROVIDER_HOSTS.get(name, name)
+
+
 def make_client(
     *,
     headers: dict[str, str] | None = None,
     timeout: float = 30,
     proxy_hosts: set[str] | None = None,  # явные хосты для прокси; None — из настроек
+    proxy: str | None = None,  # прокси только для этого клиента (переопределяет всё остальное)
     http2: bool = True,
 ) -> httpx.AsyncClient:
-    """Proxy configured host trees; a wildcard alone selects the proxy for every request."""
-    s = get_settings()
+    """Proxy configured host trees; a wildcard alone selects the proxy for every request.
+    `proxy` forces one proxy for this client alone (a per-source route from `providers.<name>.proxy`)."""
     mounts: dict[str, httpx.AsyncHTTPTransport] = {}
-    url = proxy_url()
-    hosts = proxy_hosts if proxy_hosts is not None else proxy_host_set()
+    url = (proxy or "").strip() or proxy_url()
+    hosts = {"*"} if (proxy or "").strip() else (proxy_hosts if proxy_hosts is not None else proxy_host_set())
     if url and hosts:
         transport = httpx.AsyncHTTPTransport(proxy=url, http2=http2)
         for h in hosts:

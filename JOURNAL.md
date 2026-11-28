@@ -1,5 +1,124 @@
 # Журнал работ WibeMusic
 
+## 2026-11-28 — версия 0.4.0: сохранения в один .zip и автономный Android
+
+**Сохранения `.zip` (ПК и телефон).** Новый модуль `hub/app/save.py`: экспорт собирает `manifest.json`,
+`db/hub.sqlite3` (снимок через sqlite backup API), `db/navidrome.sqlite3` (последняя суточная копия — в ней
+плейлисты и ♥), `config/config.yaml` и `library/index.json`; галочка «с музыкой» добавляет файлы библиотеки и
+обложки. Импорт проверяет формат и защищён от zip-slip, читает загрузку потоком (лимит 32 ГБ), поддерживает
+`mode=replace` (замена базы со снимком текущей и перезапуском) и `mode=merge` (избранное, дизлайки, история,
+поисковые запросы — `INSERT OR IGNORE` по естественным ключам, текущая база остаётся). Пути в базе Hub
+относительные (`artist/album/track.mp3`), поэтому переезд Windows → Android ничего не ломает; абсолютный
+`library.music_root` из чужого `config.yaml` при импорте сбрасывается. API: `GET /api/system/save/export`,
+`POST /api/system/save/preview`, `POST /api/system/save/import`; на экране «Резервные копии» — блок
+«Сохранение в файл» (лёгкий/полный, режим импорта, выбор файла).
+
+**Автономный Android.** `mobile/` получил второй режим: стартовый экран «Автономно на телефоне» / «Подключиться
+к серверу». В автономном режиме `LocalServer` (ServerSocket на 127.0.0.1) отдаёт `offline.html` из assets, список
+треков и файлы с Range; сеть не опрашивается вообще. `OfflineStore` (SQLite) хранит сохранённые треки,
+`Downloader` кладёт файл и обложку в `filesDir/library` (не в кэш WebView) — качает тот же `/api/listen/stream`
+под куками WebView. `OfflineService` — foreground-служба с уведомлением и `PARTIAL_WAKE_LOCK` только на время
+воспроизведения (в простое её нет: 0% CPU). Мост `WibeMusicNative` (`saveTrack`, `setPlaying`, `exportSave`,
+`importSave`, `isOffline`) плюс кнопка «Сохранить на телефон» в MiniPlayer (`web/src/lib/native.ts`).
+`SavePort` пишет и читает архивы через Storage Access Framework потоком (ACTION_CREATE_DOCUMENT /
+ACTION_OPEN_DOCUMENT), формат совпадает с `app/save.py`, поэтому архив с ПК разворачивается на телефоне.
+
+Сборка: `scripts/build-android.ps1` собирает `WibeMusic-Android-<версия>.apk` из `VERSION`; CI под тегом
+прикладывает к релизу оба имени. Версия поднята до 0.4.0 (`VERSION`, `hub/app/version.py`, `hub/pyproject.toml`,
+`hub/uv.lock`, `web/package*.json`, `desktop/WibeMusic.iss`, `mobile/app/build.gradle.kts` — `versionCode 4`).
+
+Проверки: Hub `pytest` — 1190 passed, 76 skipped (новые `test_save.py` — 13: экспорт лёгкий/полный, preview,
+отказ чужих и битых архивов, zip-slip, импорт с музыкой и без, merge, сброс `music_root`); `ruff` по новым файлам
+чист; `npm run build` и `tsc --noEmit` прошли. Не проверено: сборка APK (нет Android SDK на этой машине — только
+CI), реальный запуск автономного режима и SAF-импорта на устройстве, импорт архива с ПК на телефон.
+
+## 2026-11-28 — все источники включены, прокси на источник, Rutube и MusicBrainz, экран «Источники»
+
+**Почему «hitmoz и YouTube отваливаются».** Живая проверка зеркал: `ru.hitmoz.org` молчит (8 с таймаута),
+`ru.hitmox.net` отвечает 297 мс; `rus.hitmotop.com` и `hitmos.me` мертвы. Провайдер перебирал зеркала на каждой
+проверке здоровья и платил таймаут мёртвого домена. Теперь у hitmoz/hitmos_fm/muzofond есть память о мёртвых
+зеркалах (`_domain_down`, 30 минут): первое живое зеркало ставится первым в списке, остальные пропускаются.
+`rus.hitmotop.com` убран из списка, добавлено `hitmos.fm` как резерв.
+
+**Прокси на источник.** `ProviderCfg.proxy` (`providers.<name>.proxy` в config.yaml): маршрут только для этого
+источника — YouTube через VPN, MP3-сайты напрямую. `net.provider_proxy(name)` учитывает его первым, затем общий
+`.env` (`OUTBOUND_PROXY`/`OUTBOUND_PROXY_HOSTS`) и выбор приложения. `make_client(proxy=…)` форсирует маршрут для
+клиента; все провайдеры и yt-dlp (включая клиент поиска YouTube Music и клиент медиа) создают клиентов через него,
+поэтому изменение применяется без перезапуска (клиенты пересоздаются).
+
+**Новые источники.** `muzofond` (был в прошлом обновлении) и новый `rutube`: открытый JSON API
+`/api/search/video/` (id, title, duration, video_url, thumbnail), файл забирает yt-dlp, звук извлекается
+ffmpeg-ом при скачивании (`format_spec = worst[acodec!=none]`, `streams = False`). Фильтры: эфиры, удалённые,
+клипы длиннее `rutube.max_duration_s`, «реакции/разборы» (общий `is_noise`). Включены также ранее спавшие:
+`soundcloud` и `yt_reupload` (убраны из `sources.blocked`), `hitmos_fm` (в очереди), `soulseek` (как раньше —
+по `.env`), каталог `musicbrainz`.
+
+**MusicBrainz в пайплайне.** `MusicBrainzClient.get_recording()` + `mb:` ref: если Deezer ничего не нашёл (или
+не ответил), `/api/search` добирает треки от MB; такой трек слушается и скачивается — `listen._resolve_musicbrainz`
+строит `TrackQuery` из метаданных и ищет файл обычными источниками (при расхождении длительности повторяет поиск
+без неё), `expand_batch` принимает `mb:` в `track_refs`. Включается `catalog.musicbrainz: true`.
+
+**Скорость поиска.** `sources.parallel: true` (по умолчанию) — `search_in_order()` запускает поиск по всем
+источникам сразу, а ответы отдаёт в порядке приоритета: время поиска равно максимуму из бюджетов, а не их сумме.
+Бюджеты ужесточены до 3–5 с для HTML-парсеров (`providers.hitmoz/muzofond/hitmos_fm: 4`, `rutube: 5`),
+yt-dlp остаётся 20 с (извлечение ссылки само по себе медленное).
+
+**Экран «Источники»** (`/api/net/sources` + `SourcesCard` на странице «Сеть и ускорение»): список всех источников
+звука и каталогов, включение/выключение, порядок стрелками, прокси на источник, статус «не отвечает» с остатком
+времени и кнопка «Сбросить статус» (`svc.clear_down()` + `clear_miss()`). Настройки пишутся в `config.yaml` и
+применяются сразу; если файл только для чтения (Docker), выбор живёт до перезапуска — об этом говорит тост.
+
+Проверки: Hub `pytest` — 1176 passed, 76 skipped (новые `test_rutube.py` — 5, `test_sources_mb.py` — 12);
+`ruff` по изменённым файлам чист; `npm run build` + `tsc --noEmit` прошли, `hub/app/static` пересобран.
+Живой прогон: `hitmoz` → зеркало `ru.hitmox.net`, 3 кандидата; `hitmos.fm` — 3; `muzofond` — 5 и поток 206;
+`rutube` — 2 кандидата и настоящее скачивание: 6,8 МБ mp4 → 3,7 МБ m4a после извлечения звука ffmpeg-ом
+(нашлась и исправлена ошибка: `media_url` родителя подставлял YouTube-адрес, теперь Rutube отдаёт свою страницу).
+Не проверено: прокси-маршрут через настоящий SOCKS5, экран «Источники» в браузере на телефоне.
+
+## 2026-11-28 — автономный VPS, Android без домашнего ПК, отказоустойчивый поиск
+
+**VPS.** Добавлен минимальный стек `deploy/docker-compose.yml`: `caddy` + `hub` + `navidrome` + `youtube-pot`,
+с `mem_limit` на каждый сервис (192m/1g/512m/256m). Порт наружу публикует только Caddy (80/443/udp), hub и
+navidrome — `expose` внутри compose-сети. `embedder` (ML-векторы), `tunnel` и `slskd` в этом стеке отсутствуют
+(slskd включается профилем `soulseek`). `deploy/Caddyfile` — автоматический HTTPS (Let's Encrypt), HTTP/3,
+`flush_interval -1` для потокового аудио и SSE, HSTS/nosniff/Referrer-Policy, `request_body max_size 700MB`.
+`deploy/bootstrap.sh` — установка Docker, swap 2 ГБ, ufw, каталоги, генерация `ND_PASSWORDENCRYPTIONKEY` и
+`HUB_SECRET_KEY` (openssl, без Python на сервере), сборка стека; повторный запуск ничего не перезаписывает.
+`deploy/config.vps.yaml` — бюджеты под 1–2 ГБ RAM: `jobs.workers: 2`, `ytdlp.max_parallel: 1`, порядок
+источников с YouTube Music первым. Инструкция: `docs/DEPLOY-VPS.md` (установка, `.env`, проверки, бэкапы,
+разбор проблем), в README — раздел со ссылкой.
+
+**Android.** `MainActivity.kt` переписан: адрес сервера нормализуется (голый домен → `https://`), проверяется
+запросом `/healthz` в фоне до сохранения (опечатка видна сразу), последние 4 сервера — в списке «Недавние»,
+сверху полоса с текущим сервером и кнопкой «Сменить». Ошибка сети на главной странице возвращает экран выбора
+с подставленным адресом (раньше была тупиковая заглушка). «Назад» — через `OnBackPressedCallback`, листает
+историю WebView. Версия 0.2.0 (`versionCode 2`), добавлена зависимость `androidx.activity:activity-ktx`.
+
+**PWA.** `web/public/sw.js`: кэш обложек `/api/library/albums/*/cover` и `/api/uploads/*/cover` (cache-first,
+LRU 60 МБ), `/vibe/*` и `/icons/*` — cache-first; оболочка отдаётся из кэша через 2.5 с, если сеть медленная
+(раньше ждала ответа целиком). `/api/*` JSON по-прежнему не кэшируется. Hub отдаёт прослушанный файл с
+`Cache-Control: private, max-age=600` (`api/listen.py`), превью — по-прежнему `no-store`: повторное включение
+знакомого трека не тянет мегабайты заново. `mobile/README.md` — вход в внешний домен, сборка APK локально
+(JDK 17 + SDK 34 + Gradle 8.9, keystore) и через GitHub Actions.
+
+**Поиск.** Новый провайдер `hub/app/providers/muzofond.py` (muzofond.fm, зеркало muzofond.org): серверный HTML,
+`ul.songsListen > li.item[data-id]`, файл — по CDN-ссылке `data-url` (base64-обёртка над прямым MP3, Range 206,
+`audio/mpeg`). Домены проверяются по очереди и кэшируются на 10 минут. Живой прогон: поиск «КИНО — Группа крови»
+дал 5 кандидатов, поток отдал 206. Устойчивость: `providers.<name>.search_timeout_s` и `miss_cache_s` в
+`config.yaml`; `search_provider` оборачивает поиск в `asyncio.wait_for`, помечает упавший источник
+(`svc.mark_down`, ошибки 403/429/5xx/DNS/таймаут) и запоминает «нет результата» на `miss_cache_s`, чтобы
+повторное нажатие не платило те же секунды; `sources.search_budget_s` ограничивает общий бюджет скачивания и
+уходит к найденному вместо ожидания. В `/api/system/health` добавлены `muzofond_domain`/`hitmos_fm_domain`
+рядом с `hitmoz_domain`. `muzofond` вписан в порядок источников `sources.ru/default` в коде и в
+`config.example.yaml`; домены-зеркала правятся в `config.yaml` без пересборки.
+
+Проверки: Hub `pytest` — 1159 passed, 76 skipped (новые `test_muzofond.py` — 8, `test_provider_fallback.py` — 8,
+плюс кэш-заголовок в `test_listen.py`); `ruff` по изменённым файлам чист (в остальных `app/` — 13 прежних
+замечаний вне этой работы); `npm run build` прошёл, `hub/app/static` пересобран с новым `sw.js`;
+`docker compose -f deploy/docker-compose.yml config` разбирается, `AppConfig.model_validate` принимает оба
+конфига. Не проверено: сборка APK (нет Android SDK локально — только CI), реальный деплой на VPS и выдача
+сертификата Caddy, поведение в браузере на телефоне.
+
 ## 2026-11-23 — служебные экраны релиза (2.1, 2.3–2.6) и бесплатные источники
 
 Доделаны пункты плана релиза, кроме Android. Версия приложения вынесена в `VERSION` + `hub/app/version.py`

@@ -373,6 +373,20 @@ async def test_audio_is_proxied_over_http1_with_the_provider_headers(env):
     await hm.client.aclose()
 
 
+async def test_played_file_is_kept_by_the_browser(env):
+    """Повторное включение уже прослушанного трека не тянет файл заново: у полного ответа есть Cache-Control.
+    Превью и служебные ответы остаются `no-store` (их не должно быть в кэше браузера)."""
+    from app.api.listen import MEDIA_CACHE_CONTROL
+
+    c, hm, mock = env["client"], env["hm"], env["mock"]
+    mock.route(host="h1.test").mock(side_effect=lambda req: ranged(req))
+    hm.cands = [cand("1", "https://h1.test/a.mp3")]
+    url = (await c.get("/api/listen", params={"ref": "dz:100"})).json()["stream_url"]
+    r = await c.get(url, headers={"Range": "bytes=0-9"})
+    assert r.headers["cache-control"] == MEDIA_CACHE_CONTROL
+    assert MEDIA_CACHE_CONTROL != "no-store"
+
+
 async def test_dropped_upstream_connection_is_resumed(env):
     c, hm, mock = env["client"], env["hm"], env["mock"]
     seen: list[str | None] = []

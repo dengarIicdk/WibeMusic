@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { fmtDuration, providerLabel } from '../lib/format';
 import { downloadRef, hasNext, hasPrev, next, prev, seek, setVolume, stopListening, toggle, useListen } from '../lib/listen';
 import { STANDALONE } from '../lib/embedded';
+import { hasNative, isNativeOffline, saveToPhone } from '../lib/native';
 import { addRec, hideRec } from '../lib/smartShuffle';
 import { Link, enc } from '../lib/router';
 import { Icon } from './Icon';
@@ -71,6 +72,18 @@ export function MiniPlayer() {
     setBusy(true);
     await downloadRef(track.ref);
     setBusy(false);
+  };
+
+  // Телефон: сохранить файл в постоянное хранилище приложения (filesDir) — тогда трек играет без интернета
+  const saveOnPhone = () => {
+    saveToPhone({
+      ref: track.ref,
+      artist: track.artist,
+      title: track.title,
+      album: track.album ?? null,
+      duration_s: track.duration_s ?? null,
+      cover_url: track.cover_small_url || track.cover_url || null,
+    });
   };
 
   const head = (
@@ -159,6 +172,9 @@ export function MiniPlayer() {
             </span>
           ) : (
             <IconButton icon="download" label="Скачать" onClick={download} busy={busy} />
+          )}
+          {hasNative() && !isNativeOffline() && (
+            <IconButton icon="check" label="Сохранить на телефон (играет без интернета)" onClick={saveOnPhone} size={18} className="h-11 w-11 text-muted" />
           )}
           <IconButton icon="x" label="Закрыть плеер" onClick={stopListening} size={18} className="h-11 w-11 text-muted" />
         </div>

@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from app.catalog.cache import cached
+from app.catalog.deezer import CatalogNotFound
 from app.catalog.models import CatalogArtist, CatalogTrack, make_ref
 from app.config import CatalogCfg
 from app.net import RateLimiter, make_client, request_with_backoff
@@ -20,7 +21,7 @@ _LUCENE_SPECIAL = re.compile(r'([+\-&|!(){}\[\]^"~*?:\\/])')
 
 
 class MusicBrainzError(Exception):
-    """MusicBrainz returned an unexpected response."""
+    """MusicBrainz не ответил или ответил мусором."""
 
 
 def _esc(s: str) -> str:
@@ -128,6 +129,30 @@ class MusicBrainzClient:
 
         rows = await cached(_key("mb:recordings", limit, artist, title), TTL_S, produce)
         return [CatalogTrack.model_validate(x) for x in rows]
+
+    async def get_recording(self, id_: str) -> CatalogTrack:
+        """One recording by its MusicBrainz id (`mb:<id>` ref of a search result): for playing and downloading it,
+        the Hub needs the artist, title, duration and ISRC that the provider search is built from."""
+
+        async def produce() -> dict[str, Any]:
+            resp = await request_with_backoff(
+                self._client,
+                "GET",
+                f"{BASE_URL}/recording/{id_}",
+                limiter=self._limiter,
+                params={"inc": "artist-credits+releases+isrcs", "fmt": "json"},
+            )
+            if resp.status_code == 404:
+                raise CatalogNotFound(f"MusicBrainz: нет записи {id_}")
+            if resp.status_code != 200:
+                raise MusicBrainzError(f"MB recording {id_} -> HTTP {resp.status_code}")
+            try:
+                return resp.json()
+            except ValueError as e:
+                raise MusicBrainzError("MB recording: invalid JSON") from e
+
+        data = await cached(_key("mb:recording", id_), TTL_S, produce)
+        return map_recording(data)
 
     async def search_artists(self, q: str, limit: int = 5) -> list[CatalogArtist]:
         async def produce() -> list[dict[str, Any]]:

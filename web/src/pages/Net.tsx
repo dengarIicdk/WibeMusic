@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { NetStatusOut } from '../api/types';
 import { Icon } from '../components/Icon';
+import { SourcesCard } from '../components/SourcesCard';
 import { ErrorState, Notice, PageHeader, SkeletonRows, Spinner, cx } from '../components/ui';
 import { useAsync } from '../lib/hooks';
 import { toast } from '../lib/ui';
@@ -141,6 +142,8 @@ export function NetPage() {
           </button>
         </div>
       </div>
+
+      <SourcesCard />
 
       <div className="mx-4">
         <Notice kind="info">

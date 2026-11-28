@@ -41,13 +41,20 @@ jobs:
       - name: Prepare release asset
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
-        run: cp mobile/app/build/outputs/apk/debug/app-debug.apk WibeMusic-Android.apk
+        # версия из VERSION: WibeMusic-Android-0.4.0.apk рядом с WibeMusic-Android.apk (стабильная ссылка)
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          cp mobile/app/build/outputs/apk/debug/app-debug.apk "WibeMusic-Android-${version}.apk"
+          cp mobile/app/build/outputs/apk/debug/app-debug.apk WibeMusic-Android.apk
+          echo "APK_VERSION=${version}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: WibeMusic-Android-Release-${{ github.sha }}
-          path: WibeMusic-Android.apk
+          path: |
+            WibeMusic-Android.apk
+            WibeMusic-Android-*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -62,4 +69,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: WibeMusic-Android.apk
+          files: |
+            WibeMusic-Android.apk
+            WibeMusic-Android-*.apk

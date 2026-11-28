@@ -1,0 +1,70 @@
+{
+ "count": 100,
+ "has_next": true,
+ "results": [
+  {
+   "id": "27d9ea7b7eec0ac429b6cc22f8c2268b",
+   "title": "Виктор Цой- Группа крови",
+   "duration": 233,
+   "video_url": "https://rutube.ru/video/27d9ea7b7eec0ac429b6cc22f8c2268b/",
+   "thumbnail_url": "https://pic.rtbcdn.ru/video/a9/ef/a9ef36caafeca5fbed30ed07d192c9ab.jpg",
+   "author": {
+    "id": 36651050,
+    "name": "Сколько-   Математическая академия",
+    "avatar_url": "https://static.rutubelist.ru/static/img/_thumb_default_02.png",
+    "site_url": "https://rutube.ru/video/person/36651050/"
+   },
+   "created_ts": "2024-05-03T20:34:29",
+   "is_livestream": false,
+   "is_deleted": false,
+   "is_hidden": false
+  },
+  {
+   "id": "1de7867c8f977883d6f9daee66f7211f",
+   "title": "Виктор Цой: Группа крови на рукаве.",
+   "duration": 291,
+   "video_url": "https://rutube.ru/video/1de7867c8f977883d6f9daee66f7211f/",
+   "thumbnail_url": "https://pic.rtbcdn.ru/video/9f/ee/9feec807a7b0c10b5005c636defde30e.jpg",
+   "author": {
+    "id": 36662575,
+    "name": "Автомобили и техника",
+    "avatar_url": "https://static.rutubelist.ru/static/img/_thumb_default_07.png",
+    "site_url": "https://rutube.ru/video/person/36662575/"
+   },
+   "created_ts": "2024-05-01T14:11:20",
+   "is_livestream": false,
+   "is_deleted": false,
+   "is_hidden": false
+  },
+  {
+   "id": "f40436b2763a43869a9490713092e878",
+   "title": "Виктор Цой - группа Кино- Лучшие песни",
+   "duration": 6147,
+   "video_url": "https://rutube.ru/video/f40436b2763a43869a9490713092e878/",
+   "thumbnail_url": "https://pic.rtbcdn.ru/video/2025-03-07/41/6f/416f32221daa1ce42e938ef03ee8efa9.jpg",
+   "author": {
+    "id": 56337526,
+    "name": "Природные уголки",
+    "avatar_url": "https://static.rutubelist.ru/static/img/_thumb_default_06.png",
+    "site_url": "https://rutube.ru/video/person/56337526/"
+   },
+   "created_ts": "2025-02-21T00:27:52",
+   "is_livestream": false,
+   "is_deleted": false,
+   "is_hidden": false
+  },
+  {
+   "id": "live1",
+   "title": "Прямой эфир: Кино",
+   "duration": 100,
+   "video_url": "https://rutube.ru/video/live1/",
+   "is_livestream": true
+  },
+  {
+   "id": "long1",
+   "title": "Кино - Лучшие песни (сборник)",
+   "duration": 6147,
+   "video_url": "https://rutube.ru/video/long1/"
+  }
+ ]
+}

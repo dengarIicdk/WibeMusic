@@ -13,12 +13,13 @@ import re
 import shutil
 import sqlite3
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -263,6 +264,166 @@ async def backups_restore(name: str, background: BackgroundTasks, user: User = D
         background.add_task(restart_process)
     return {"ok": True, "message": "База восстановлена. Приложение перезапустится — войдите снова.",
             "previous": str(snapshot)}
+
+
+# --- Сохранение в один .zip: перенос данных между устройствами ------------------------------------
+
+
+class SavePreviewOut(BaseModel):
+    created_at: str | None = None
+    with_audio: bool = False
+    tracks: int = 0
+    has_hub_db: bool = True
+    has_navidrome_db: bool = False
+    size_bytes: int = 0
+
+
+_save_lock = asyncio.Lock()
+
+
+@router.get("/api/system/save/export")
+async def save_export(background: BackgroundTasks, with_audio: bool = Query(False),
+                      user: User = Depends(admin_user)):
+    """Скачать сохранение: база + настройки (+ вся музыка чекбоксом) одним zip."""
+    from app import save as saves
+
+    if _save_lock.locked():
+        raise HTTPException(409, "Сохранение уже собирается")
+    tmp = get_settings().data_dir / "save-export.tmp.zip"
+    async with _save_lock:
+        try:
+            index = await saves.library_index()  # запрос к базе — в event loop, сборка файлов — в потоке
+            path = await asyncio.to_thread(saves.write_archive, tmp, index, with_audio=with_audio)
+        except OSError as e:
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(500, f"Не удалось собрать архив: {e}") from e
+    background.add_task(tmp.unlink, missing_ok=True)
+    return FileResponse(path, media_type="application/zip", filename=saves.save_name(),
+                        headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/system/save/preview", response_model=SavePreviewOut)
+async def save_preview(body: UploadFile = File(...), user: User = Depends(admin_user)):
+    """Что внутри архива — до того, как что-то заменить (диалог подтверждения в интерфейсе)."""
+    from app import save as saves
+
+    tmp = await _store_upload(body)
+    try:
+        return SavePreviewOut(**await asyncio.to_thread(saves.preview_save, tmp))
+    except saves.SaveError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+async def _store_upload(body: UploadFile) -> Path:
+    """Потоково в файл: архив с музыкой весит гигабайты, в память его читать нельзя."""
+    tmp = get_settings().data_dir / f"save-upload-{datetime.now():%Y%m%d-%H%M%S}.zip"
+    size = 0
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    with tmp.open("wb") as out:
+        while chunk := await body.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_SAVE_BYTES:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                raise HTTPException(413, "Архив слишком большой")
+            out.write(chunk)
+    if size == 0:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, "Пустой файл")
+    return tmp
+
+
+MAX_SAVE_BYTES = 32 * 1024 * 1024 * 1024  # 32 ГБ: полный сейв с музыкой бывает и на 10–20 ГБ
+
+
+@router.post("/api/system/save/import", response_model=MessageOut)
+async def save_import(background: BackgroundTasks, body: UploadFile = File(...),
+                      mode: str = Query("replace", pattern="^(replace|merge)$"),
+                      user: User = Depends(admin_user)):
+    """Развернуть сохранение: заменить базу (replace) или добавить данные в текущую (merge).
+    Музыка раскладывается в библиотеку этого устройства, пути в базе уже относительные."""
+    from app import db
+    from app import save as saves
+
+    tmp = await _store_upload(body)
+    try:
+        manifest = await asyncio.to_thread(saves.read_manifest, tmp)
+        with_upload = bool(manifest.get("with_audio"))
+        async with _save_lock:
+            extracted = (0, 0)
+            if with_upload:
+                extracted = await asyncio.to_thread(saves.extract_library, tmp, overwrite=(mode == "replace"))
+            merged: dict[str, int] = {}
+            if mode == "replace" and DB_HUB_AVAILABLE(manifest):
+                db_path = get_settings().db_path
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                snapshot = db_path.parent / f"hub-before-import-{stamp}.sqlite3"
+                inner = await asyncio.to_thread(_extract_hub_db, tmp)
+                try:
+                    if not await asyncio.to_thread(saves.sqlite_ok, inner):
+                        raise HTTPException(400, "База Hub внутри архива повреждена")
+                    await db.dispose()
+                    if db_path.is_file():
+                        await asyncio.to_thread(_snapshot, db_path, snapshot)
+                    await asyncio.to_thread(saves.install_db, inner)
+                finally:
+                    inner.unlink(missing_ok=True)
+            elif DB_HUB_AVAILABLE(manifest):
+                inner = await asyncio.to_thread(_extract_hub_db, tmp)
+                try:
+                    if await asyncio.to_thread(saves.sqlite_ok, inner):
+                        merged = await asyncio.to_thread(saves.merge_sqlite, inner)
+                finally:
+                    inner.unlink(missing_ok=True)
+            config_inner = await asyncio.to_thread(_extract_config, tmp)
+            if config_inner is not None:
+                try:
+                    await asyncio.to_thread(saves.install_config, config_inner)
+                finally:
+                    config_inner.unlink(missing_ok=True)
+        log.info("save import: mode=%s, файлов %d, обложек %d, объединено %s", mode, *extracted, merged or "-")
+    except saves.SaveError as e:
+        raise HTTPException(400, str(e)) from e
+    finally:
+        tmp.unlink(missing_ok=True)
+    background.add_task(restart_process, 1.0)
+    what = "База и настройки заменены" if mode == "replace" else "Данные добавлены к текущим"
+    extra = f", файлов: {extracted[0]}" if extracted[0] else ""
+    return MessageOut(message=f"{what}{extra}. Приложение перезапустится — войдите снова.")
+
+
+def DB_HUB_AVAILABLE(manifest: dict) -> bool:
+    return bool(manifest.get("has_hub_db", True))
+
+
+def _extract_member(archive: Path, member: str, suffix: str) -> Path:
+    """Один файл из архива в data-каталог: потоково, без чтения гигабайт в память."""
+    from app import save as saves
+
+    dest = get_settings().data_dir / f"save-{datetime.now():%Y%m%d-%H%M%S}{suffix}"
+    with zipfile.ZipFile(archive) as z:
+        if member not in z.namelist():
+            raise saves.SaveError(f"В архиве нет {member}")
+        with z.open(member) as src, dest.open("wb") as out:
+            shutil.copyfileobj(src, out, length=1024 * 1024)
+    return dest
+
+
+def _extract_hub_db(archive: Path) -> Path:
+    from app import save as saves
+
+    return _extract_member(archive, saves.DB_HUB, ".sqlite3")
+
+
+def _extract_config(archive: Path) -> Path | None:
+    from app import save as saves
+
+    try:
+        return _extract_member(archive, saves.CONFIG, ".yaml")
+    except saves.SaveError:
+        return None
 
 
 @router.post("/api/system/restart", response_model=MessageOut)

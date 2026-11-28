@@ -20,7 +20,7 @@ from selectolax.lexbor import LexborHTMLParser as HTMLParser
 from selectolax.lexbor import LexborNode as Node
 
 from app.config import HitmozCfg
-from app.net import RETRY_STATUSES, RateLimiter, make_client, request_with_backoff
+from app.net import RETRY_STATUSES, RateLimiter, make_client, provider_proxy, request_with_backoff
 from app.providers.base import Candidate, ProviderError, ProviderUnavailable, StreamSource, TrackQuery
 
 log = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ PAGE_SIZE = 48
 MAX_SEARCH_PAGES = 2
 HEALTH_TTL_S = 600
 DOMAIN_PROBE_TIMEOUT_S = 5
+DOMAIN_DOWN_S = 1800  # час: зеркало, которое молчит, не пробуем на каждом треке
 DOMAIN_FAILURE_TTL_S = 30
 MIN_AUDIO_BYTES = 100 * 1024
 EMPTY_SEARCH_TEXT = "По вашему запросу ничего не найдено"
@@ -482,7 +483,7 @@ class HitmozProvider:
         self.cfg = cfg
         self.headers = {"Accept-Language": cfg.accept_language}
         self._own_client = client is None
-        self.client = client or make_client(headers=self.headers)
+        self.client = client or make_client(headers=self.headers, proxy=provider_proxy("hitmoz"))
         self.limiter = RateLimiter(cfg.rate_per_sec)
         self.download_sem = asyncio.Semaphore(max(1, cfg.max_parallel_downloads))
         self.retries = 3
@@ -492,13 +493,19 @@ class HitmozProvider:
         self._checked_at = 0.0
         self._health: dict = {"provider": self.name, "domain": None, "ok": False, "latency_ms": None}
         self._base_lock = asyncio.Lock()
+        self._domain_down: dict[str, float] = {}  # зеркало -> до какого времени его не пробуем
 
     # -- domains / health
 
     async def _check_domains(self) -> str:
         failed: set[str] = set()
         errors: list[str] = []
-        for domain in self.cfg.domains:
+        # Зеркало, которое только что не ответило, больше не пробуется `DOMAIN_DOWN_S` секунд: иначе каждый
+        # проход по списку платит его таймаут (ru.hitmoz.org отвечает 8 с молчания, ru.hitmox.net — сразу).
+        now = time.monotonic()
+        self._domain_down = {d: t for d, t in getattr(self, "_domain_down", {}).items() if t > now}
+        alive = [d for d in self.cfg.domains if self._domain_down.get(d, 0.0) <= now] or list(self.cfg.domains)
+        for domain in alive:
             url = domain if "://" in domain else f"https://{domain}/"
             t0 = time.monotonic()
             try:
@@ -508,11 +515,13 @@ class HitmozProvider:
                 )
             except httpx.HTTPError as e:
                 failed.add(urlsplit(url).netloc)
+                self._domain_down[domain] = time.monotonic() + DOMAIN_DOWN_S
                 errors.append(f"{domain}: {e!r}")
                 continue
             latency = round((time.monotonic() - t0) * 1000, 1)
             if resp.status_code != 200:
                 failed.add(urlsplit(url).netloc)
+                self._domain_down[domain] = time.monotonic() + DOMAIN_DOWN_S
                 errors.append(f"{domain}: HTTP {resp.status_code}")
                 continue
             base = _origin(str(resp.url))

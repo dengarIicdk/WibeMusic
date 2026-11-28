@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 import unicodedata
 from datetime import date
 from pathlib import Path
@@ -328,6 +329,10 @@ async def handle_download_item(job: Job) -> None:
     mcfg = get_settings().cfg.matching
     guard = bool(meta) and not chosen and needs_uncensored(pq)
     held: list[Candidate] = []
+    # Общий бюджет поиска: медленный или упавший сайт не держит очередь дольше `sources.search_budget_s`,
+    # если уже есть из чего выбрать.
+    budget_s = svc.budget()
+    deadline = time.monotonic() + budget_s if budget_s > 0 else None
     try:
         if chosen:
             ok, last_reason = await try_candidates(item_id, user_id, q, meta, [Candidate(**chosen)], stage, force)
@@ -350,8 +355,8 @@ async def handle_download_item(job: Job) -> None:
                 ok, last_reason = await try_candidates(item_id, user_id, q, meta, [heard], stage, force)
                 if ok:
                     return
-            for p in providers:
-                cands, err = await search_provider(p, pq, item_id)
+            parallel = get_settings().cfg.sources.parallel
+            async for _src, cands, err in search_in_order(providers, pq, item_id, parallel=parallel):
                 if err:
                     errors.append(err)
                     continue
@@ -369,6 +374,10 @@ async def handle_download_item(job: Job) -> None:
                 if ok:
                     return
                 last_reason = reason or last_reason
+                if deadline and time.monotonic() > deadline and all_cands:
+                    log.info("download %s: бюджет поиска %.0f с истёк, дальше — только найденное", item_id, budget_s)
+                    errors.append(f"источники: бюджет поиска {budget_s:g} с истёк")
+                    break
             if guard:
                 if reups := await search_reuploads(pq, item_id, searched=providers):
                     shown = all_cands[:MAX_SHOWN - min(MAX_SHOWN_REUPLOADS, len(reups))] + reups[:MAX_SHOWN_REUPLOADS]
@@ -417,23 +426,78 @@ async def soulseek_candidates(q: TrackQuery, item_id: int) -> list[Candidate]:
     return cands
 
 
+_UNAVAILABLE_MARKS = ("таймаут", "время ожидания", "timeout", "connect", "недоступ", "unavailable", "refused",
+                      "ssl", "dns", "name resolution", "getaddrinfo", "errno -", "не отвечает", "403", "429", "502", "503",
+                      "504")
+
+
+def looks_unavailable(err: str | None) -> bool:
+    """Ошибка говорит «сайт не отвечает/блокирует», а не «трека нет»."""
+    low = (err or "").lower()
+    return any(mark in low for mark in _UNAVAILABLE_MARKS)
+
+
+async def search_in_order(providers: list, q: TrackQuery, item_id: int, *, parallel: bool = True):
+    """Спросить все источники сразу, но отдавать их ответы в порядке приоритета.
+
+    Порядок не меняется (лучший источник всё равно первый), а время поиска — это максимум из бюджетов, а не их
+    сумма: пока ждём hitmoz (5 с), YouTube, muzofond и каталоги уже ответили; как только лучший ответил, остальные
+    отменяются. `sources.parallel: false` возвращает старую последовательную очередь."""
+    if not parallel:
+        for p in providers:
+            cands, err = await search_provider(p, q, item_id)
+            yield p, cands, err
+        return
+    tasks = {p.name: asyncio.create_task(search_provider(p, q, item_id)) for p in providers}
+    try:
+        for p in providers:
+            cands, err = await tasks[p.name]  # остальные задачи уже работают параллельно
+            yield p, cands, err
+    finally:
+        for t in tasks.values():
+            t.cancel()
+
+
 async def search_provider(p, q: TrackQuery, item_id: int, *, limit: int = 15,
-                          enrich_top_n: int | None = None) -> tuple[list[Candidate], str | None]:
+                          enrich_top_n: int | None = None,
+                          timeout_s: float | None = None) -> tuple[list[Candidate], str | None]:
     """Search one provider, rank its results and enrich the top ones (hitmoz: Explicit, real bitrate).
     Listening asks for fewer results and enrichments (`limit`, `enrich_top_n`): it has to start fast.
-    Files uploaded after the source's cutoff (`sources.uploaded_before`) are dropped."""
+    Files uploaded after the source's cutoff (`sources.uploaded_before`) are dropped.
+
+    Each provider has a budget (`providers.<name>.search_timeout_s`): a site that does not answer in it is dropped
+    for this search and moves to the end of the queue for `down_s`, so the next provider is asked right away instead
+    of the whole search waiting for a dead site. A provider that recently found nothing for this track is not asked
+    again until `miss_cache_s` runs out."""
     cfg = get_settings().cfg.matching
     cutoffs = get_settings().cfg.sources.uploaded_before
     n_enrich = cfg.enrich_top_n if enrich_top_n is None else enrich_top_n
+    pcfg = svc.provider_cfg(p.name)
+    if svc.is_miss(p.name, q):
+        log.info("download %s: %s недавно не нашёл этот трек — пропускаем", item_id, p.name)
+        return [], None
+    budget = pcfg.search_timeout_s if timeout_s is None else timeout_s
     try:
-        raw = await p.search(q, limit=limit)
+        raw = await asyncio.wait_for(p.search(q, limit=limit), budget)
+    except TimeoutError:
+        svc.mark_down(p.name)
+        return [], f"{p.name}: превышено время ожидания поиска ({budget:g} с)"
     except ProviderError as e:
+        if looks_unavailable(str(e)):
+            svc.mark_down(p.name)
         return [], f"{p.name}: {e}"
     except Exception as e:
         log.warning("provider %s search failed: %r", p.name, e, extra={"item_id": item_id})
         return [], f"{p.name}: {e!r}"
     ranked = rank_candidates(q, [c for c in raw if uploaded_in_time(c, cutoffs)], cfg)
-    if ranked and n_enrich:
+    if not ranked:
+        # «ничего нет» запоминаем только если сайт действительно ничего не вернул: пустой результат после
+        # фильтров (другая длительность, версия) — не повод не спрашивать источник снова с другим запросом
+        if not raw:
+            svc.mark_miss(p.name, q)
+        return [], None
+    svc.mark_ok(p.name)
+    if n_enrich:
         top = ranked[:n_enrich]
         enriched = await asyncio.gather(*(p.enrich(c) for c in top), return_exceptions=True)
         top = [e if isinstance(e, Candidate) else c for c, e in zip(top, enriched, strict=True)]
@@ -929,11 +993,20 @@ async def handle_expand_batch(job: Job) -> None:
             entries.append((query_from_track(t), meta_from_catalog(t, album), None))
     for ref in p.get("track_refs") or []:
         src, id_ = split_ref(ref)
-        if src != "dz" or svc.deezer is None:
-            continue
         try:
-            t = await svc.deezer.get_track(id_)
-        except CatalogNotFound as e:
+            if src == "mb":
+                # MusicBrainz-трек: метаданные есть, файла нет — его ищут обычные источники
+                if svc.musicbrainz is None or not get_settings().cfg.catalog.musicbrainz:
+                    continue
+                t = await svc.musicbrainz.get_recording(id_)
+            elif src == "dz" and svc.deezer is not None:
+                t = await svc.deezer.get_track(id_)
+            else:
+                continue
+        except (CatalogNotFound, PermanentError) as e:
+            log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
+            continue
+        except Exception as e:  # один битый ref не должен ронять всю пачку
             log.warning("expand_batch %s: skip track %s: %r", p["batch_id"], ref, e)
             continue
         entries.append((query_from_track(t), meta_from_catalog(t), None))

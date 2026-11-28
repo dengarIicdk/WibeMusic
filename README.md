@@ -36,6 +36,21 @@ docker compose up -d --build navidrome youtube-pot hub
 
 API Hub описан в [hub/API.md](hub/API.md). Настройки и дополнительные возможности — в разделах ниже и в `.env.example`.
 
+### Свой VPS: автономный сервер с HTTPS
+
+Чтобы приложение жило на сервере и открывалось откуда угодно без домашнего ПК, есть отдельный минимальный стек
+(`hub` + `navidrome` + `youtube-pot` + `caddy`):
+
+```bash
+git clone https://github.com/dengarIicdk/WibeMusic.git /opt/wibemusic
+cd /opt/wibemusic && bash deploy/bootstrap.sh music.example.com /srv/wibemusic
+```
+
+`embedder` (ML-векторы, 3–4 ГБ RAM и GPU), туннель и Soulseek в этом стеке выключены: на 1–2 ГБ RAM работают
+поиск, стриминг, скачивание и PWA. Caddy сам получает сертификат Let's Encrypt и проксирует домен на `hub`,
+порты 8080/4533 наружу не публикуются. Полная инструкция, лимиты памяти, бэкапы и разбор проблем —
+[docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
+
 ---
 
 ## Дополнительные возможности Hub

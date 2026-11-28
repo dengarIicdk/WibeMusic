@@ -614,6 +614,8 @@ async def _resolve(ref: str, *, probe: bool, remembered: bool, full_only: bool =
         return await _resolve_file(ref, probe=probe, remembered=remembered)
     if src == "nd":
         return await _resolve_song(ref, id_)
+    if src == "mb":
+        return await _resolve_musicbrainz(ref, id_, probe)
     if not ((src == "dz" and svc.deezer is not None) or (src == "hm" and "hitmoz" in svc.providers)):
         raise ListenError(400, "Этот трек нельзя послушать")
     choice = await _remembered(ref) if remembered else None
@@ -781,6 +783,38 @@ async def _search_all(ref: str, providers: list, pq: TrackQuery, trouble: list[s
     finally:
         for t in tasks:
             t.cancel()
+
+
+async def _resolve_musicbrainz(ref: str, id_: str, probe: bool) -> Choice:
+    """MusicBrainz-трек (второй каталог): у него нет файла, есть метаданные. Запрос строится из них, и файл
+    ищется обычными источниками — то есть трек с `mb:` ref можно и слушать, и скачать."""
+    if svc.musicbrainz is None:
+        raise ListenError(400, "Каталог MusicBrainz выключен")
+    try:
+        t = await svc.musicbrainz.get_recording(id_)
+    except Exception as e:
+        raise ListenError(502, f"MusicBrainz: {e}") from e
+    q = TrackQuery(artist=t.artist, title=t.title, album=t.album_title, duration_s=t.duration_s, isrc=t.isrc,
+                   explicit=t.explicit)
+    trouble: list[str] = []
+
+    async def found(query: TrackQuery) -> list[Candidate]:
+        return (await _search_all(ref, svc.provider_order(query), query, trouble))[:MAX_TRIES_PER_PROVIDER]
+
+    # Длительность в MusicBrainz — своя (другой мастеринг), и допуск `matching.duration_tolerance_s` может
+    # отсечь все файлы источника. Тогда ищем без неё: название и исполнитель остаются теми же.
+    ranked = await found(q)
+    if not ranked and q.duration_s:
+        ranked = await found(q.model_copy(update={"duration_s": None}))
+    if not ranked:
+        raise ListenError(404, "Файла этого трека нет ни в одном источнике" if not trouble
+                          else "Источники недоступны: " + "; ".join(trouble))
+    best = ranked[0]
+    choice = Choice(ref, "full", q.artist, q.title, q.duration_s, candidate=best, alternates=ranked[1:],
+                    verified=False, query=q.model_dump())
+    if probe and not await _opens(choice):
+        raise ListenError(404, "Файл трека недоступен")
+    return choice
 
 
 async def _resolve_hitmoz(ref: str, id_: str, probe: bool) -> Choice:

@@ -6,9 +6,12 @@ sources:
   # 2026 law, so for them YouTube comes last: SoundCloud and re-uploads by small channels go first.
   # Free catalogs (audius, archive, jamendo) go last: they need no scraping, so they still answer when the
   # scrapers are down or blocked — and they add their files to the Files tab of the search.
-  ru: [hitmoz, hitmos_fm, soundcloud, yt_reupload, ytdlp, audius, archive, jamendo]
-  # hitmoz first: a YouTube file opens only after the ad before the video (seconds of waiting)
-  default: [hitmoz, ytdlp, audius, archive, jamendo]
+  # Порядок и включение источников меняются в приложении: «Ещё» → «Сеть» → «Источники», без перезапуска.
+  ru: [hitmoz, muzofond, hitmos_fm, soundcloud, yt_reupload, ytdlp, rutube, audius, archive, jamendo]
+  # hitmoz first: a YouTube file opens only after the ad before the video (seconds of waiting).
+  # On a server outside Russia (no censorship edits) `ytdlp` can go first: it is the most stable source —
+  # one host, no mirrors, the widest catalogue. Example for a VPS: [ytdlp, muzofond, hitmoz, audius, archive]
+  default: [hitmoz, muzofond, ytdlp, rutube, audius, archive, jamendo]
   # A source's files uploaded on or after the date aren't taken by downloads and listening (the Files tab shows them).
   uploaded_before: {soundcloud: 2026-05-01}
   # Full-file fallback after regular sources fail (e.g. YouTube asks to sign in). Downloads and playback;
@@ -18,19 +21,62 @@ sources:
   # or uploaded before 2026-03-01, when the sources above have no copy known to be uncensored.
   reuploads: [yt_reupload, soundcloud]
   # Not asked at all: SoundCloud answers by timeout in Russia and its songs do not play, so the desktop build
-  # blocks it instead of paying seconds per track and finding nothing. Remove it to turn SoundCloud back on.
-  blocked: [soundcloud]
+  # blocked it. Empty by default now: все источники включены, а ненужный выключается в приложении
+  # («Ещё» → «Сеть» → «Источники») или здесь — без перезапуска и без правки кода.
+  blocked: []
+  # Total seconds one download waits for the sources before it goes with what it already found (0 — unlimited).
+  search_budget_s: 45
+  # Все источники спрашиваются одновременно, ответы берутся в порядке списка: поиск занимает максимум из
+  # таймаутов, а не их сумму. false — старая последовательная очередь.
+  parallel: true
 
 hitmoz:
-  # First healthy domain wins; the current host is re-detected via <link rel=canonical>.
-  domains: [ru.hitmoz.org, ru.hitmox.net, rus.hitmotop.com, hitmos.me]
+  # Зеркала. Первое живое побеждает, текущий хост перепроверяется по <link rel=canonical>. Зеркало, которое не
+  # ответило, пропускается 30 минут — иначе каждый трек платит его таймаут. Список правится без пересборки.
+  domains: [ru.hitmox.net, ru.hitmoz.org, hitmoz.org, hitmos.me]
   accept_language: "ru-RU,ru;q=0.9"
   rate_per_sec: 1.0
   max_parallel_downloads: 2
 
 hitmos_fm:
-  domains: [rus.hitmos.fm]
+  domains: [rus.hitmos.fm, hitmos.fm]
   rate_per_sec: 1.0
+
+# MP3 aggregator, server-rendered search, direct links through its own CDN. Mirrors are tried in order: a blocked
+# or dead domain is skipped for 10 minutes instead of costing a timeout on every track.
+muzofond:
+  domains: [muzofond.fm, muzofond.org]
+  accept_language: "ru-RU,ru;q=0.9"
+  rate_per_sec: 1.0
+  max_parallel_downloads: 2
+
+# Per-source budgets. search_timeout_s — how long one search waits for the site; a site that misses it is dropped
+# from this search at once (the next source is asked right away) and goes to the end of the queue for 10 minutes.
+# miss_cache_s — a "nothing found" answer for a track is remembered this long, so a repeat tap costs no seconds.
+# enabled: false — the source is skipped without being removed from `sources`.
+# proxy — маршрут только для этого источника (`socks5://…`, `http://…`): YouTube через VPN, MP3-сайты напрямую.
+# Пусто — общий прокси из `.env` (OUTBOUND_PROXY / OUTBOUND_PROXY_HOSTS) или из приложения.
+providers:
+  hitmoz: {search_timeout_s: 4, miss_cache_s: 600}
+  muzofond: {search_timeout_s: 4, miss_cache_s: 600}
+  hitmos_fm: {search_timeout_s: 4, miss_cache_s: 600}
+  ytdlp: {search_timeout_s: 20, miss_cache_s: 300}  # извлечение ссылки YouTube само по себе занимает секунды
+  yt_reupload: {search_timeout_s: 20, miss_cache_s: 300}
+  soundcloud: {search_timeout_s: 12, miss_cache_s: 300}
+  rutube: {search_timeout_s: 5, miss_cache_s: 600}
+  audius: {search_timeout_s: 8, miss_cache_s: 300}
+  archive: {search_timeout_s: 10, miss_cache_s: 900}
+  jamendo: {search_timeout_s: 8, miss_cache_s: 900}
+  # Пример маршрута для одного источника: YouTube через VPN, всё остальное напрямую.
+  # ytdlp: {search_timeout_s: 20, proxy: "socks5://127.0.0.1:1080"}
+
+# Rutube: открытый JSON API поиска, файл забирает yt-dlp (HLS), звук извлекается ffmpeg-ом при скачивании.
+# Самый живучий источник с российского IP; клипы длиннее max_duration_s отбрасываются.
+rutube:
+  api_url: https://rutube.ru/api
+  rate_per_sec: 1.0
+  max_parallel: 1
+  max_duration_s: 900
 
 # Soulseek (slskd): on only with its account in .env (SLSKD_*). Library downloads try it first and take only files
 # better than the regular sources give; listening never uses it (a peer's queue takes seconds to minutes).
@@ -84,6 +130,9 @@ postcheck:
 
 catalog:
   deezer_rate: { requests: 45, per_seconds: 5 }
+  # MusicBrainz — второй каталог метаданных: добирает треки, когда Deezer пуст или не ответил. Файла у него нет,
+  # но найденный трек слушается и скачивается обычными источниками (`mb:` ref). Выключается здесь или в приложении.
+  musicbrainz: true
   ttl_artist_s: 604800   # 7 days
   ttl_album_s: 604800
   ttl_search_s: 86400    # 1 day

@@ -1204,6 +1204,27 @@ export interface NetStatusOut {
   probes: NetProbeOut[];
 }
 
+/** Источник звука или каталог метаданных: включён ли, чем ходит в сеть, не отложен ли в конец очереди. */
+export interface SourceOut {
+  name: string;
+  title: string;
+  kind: 'audio' | 'catalog';
+  enabled: boolean;
+  proxy: string;
+  down: boolean;
+  down_for_s: number;
+  timeout_s: number;
+  in_queue: boolean;
+  note: string;
+}
+
+export interface SourcesOut {
+  items: SourceOut[];
+  order: string[];
+  /** false — config.yaml только для чтения (Docker): выбор живёт до перезапуска */
+  persisted: boolean;
+}
+
 export interface WaveOut {
   session_id: string;
   title: string;
@@ -1274,4 +1295,14 @@ export interface NetworkOut {
 export interface PasswordOut {
   username: string;
   password: string;
+}
+
+/** Что лежит в .zip-сохранении — до импорта. */
+export interface SavePreviewOut {
+  created_at: string | null;
+  with_audio: boolean;
+  tracks: number;
+  has_hub_db: boolean;
+  has_navidrome_db: boolean;
+  size_bytes: number;
 }

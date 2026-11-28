@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>WibeMusic — на телефоне</title>
+<style>
+  :root { --bg:#0b0b0b; --surface:#151515; --line:#262626; --fg:#f2f2f2; --muted:#8a8a8a; --accent:#2dd4bf; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--fg); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; padding-bottom: 96px; }
+  header { position: sticky; top:0; z-index:2; background:rgba(11,11,11,.92); backdrop-filter: blur(8px); border-bottom:1px solid var(--line); padding:12px 16px; }
+  h1 { margin:0; font-size:18px; font-weight:600; }
+  .sub { margin-top:2px; font-size:12px; color:var(--muted); }
+  .tools { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  button { font: inherit; color:var(--fg); background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:8px 14px; }
+  button.accent { background:var(--accent); color:#06251f; border-color:transparent; font-weight:600; }
+  input[type=search] { flex:1; min-width:140px; background:var(--surface); border:1px solid var(--line); color:var(--fg); border-radius:999px; padding:8px 14px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
+  li:active { background:#1b1b1b; }
+  .cover { width:44px; height:44px; border-radius:8px; background:#222 center/cover no-repeat; flex:none; }
+  .meta { min-width:0; flex:1; }
+  .title { font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .artist { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .play { width:44px; height:44px; border-radius:999px; background:var(--surface); border:1px solid var(--line); display:grid; place-items:center; font-size:16px; }
+  .empty { padding:48px 24px; text-align:center; color:var(--muted); font-size:14px; line-height:1.5; }
+  #player { position:fixed; left:0; right:0; bottom:0; background:var(--surface); border-top:1px solid var(--line); padding:8px 12px 14px; }
+  #now { display:flex; justify-content:space-between; gap:12px; font-size:12px; color:var(--muted); margin-bottom:6px; }
+  #now b { color:var(--fg); font-weight:600; }
+  audio { width:100%; height:40px; }
+  .hidden { display:none !important; }
+  .toast { position:fixed; left:50%; transform:translateX(-50%); bottom:120px; background:#222; border:1px solid var(--line); border-radius:12px; padding:10px 16px; font-size:13px; z-index:5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>WibeMusic — на телефоне</h1>
+  <div class="sub" id="stat">Загрузка…</div>
+  <div class="tools">
+    <input type="search" id="q" placeholder="Поиск в скачанном" />
+    <button class="accent" id="export-light">Экспорт .zip</button>
+    <button id="export-full">С музыкой</button>
+    <button id="import">Импорт .zip</button>
+  </div>
+</header>
+
+<ul id="list"></ul>
+<div class="empty" id="empty" hidden>
+  Здесь пока пусто.<br />Откройте «Сервер» в приложении, найдите песню и нажмите «Сохранить на телефон».
+</div>
+
+<div id="player" class="hidden">
+  <div id="now"><span id="now-title">—</span><span id="now-time"></span></div>
+  <audio id="audio" controls preload="metadata"></audio>
+</div>
+
+<script>
+  let tracks = [];
+  let playing = null;
+  const list = document.getElementById('list');
+  const empty = document.getElementById('empty');
+  const stat = document.getElementById('stat');
+  const audio = document.getElementById('audio');
+  const player = document.getElementById('player');
+  const q = document.getElementById('q');
+
+  const fmtSize = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' ГБ' : b > 1e6 ? (b / 1e6).toFixed(0) + ' МБ' : Math.round(b / 1e3) + ' КБ';
+  const fmtTime = (s) => { if (!isFinite(s)) return ''; const m = Math.floor(s / 60); return m + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+
+  function toast(text) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  function render() {
+    const needle = q.value.trim().toLowerCase();
+    const shown = needle
+      ? tracks.filter((t) => (t.artist + ' ' + t.title).toLowerCase().includes(needle))
+      : tracks;
+    list.innerHTML = '';
+    empty.hidden = shown.length > 0;
+    for (const t of shown) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span class="cover"></span>' +
+        '<span class="meta"><div class="title"></div><div class="artist"></div></span>' +
+        '<span class="play">▶</span>';
+      li.querySelector('.title').textContent = t.title;
+      li.querySelector('.artist').textContent = t.artist + (t.album ? ' · ' + t.album : '');
+      if (t.cover) li.querySelector('.cover').style.backgroundImage = 'url("' + t.cover + '")';
+      li.addEventListener('click', () => play(t));
+      list.appendChild(li);
+    }
+  }
+
+  function play(track) {
+    playing = track;
+    player.classList.remove('hidden');
+    document.getElementById('now-title').textContent = track.artist + ' — ' + track.title;
+    audio.src = '/audio/' + encodeURIComponent(track.ref);
+    audio.play().catch(() => toast('Не удалось запустить воспроизведение'));
+  }
+
+  audio.addEventListener('timeupdate', () => {
+    document.getElementById('now-time').textContent = fmtTime(audio.currentTime) + ' / ' + fmtTime(audio.duration);
+  });
+  audio.addEventListener('play', () => window.WibeMusicNative && window.WibeMusicNative.setPlaying(true));
+  audio.addEventListener('pause', () => window.WibeMusicNative && window.WibeMusicNative.setPlaying(false));
+  audio.addEventListener('ended', () => window.WibeMusicNative && window.WibeMusicNative.setPlaying(false));
+
+  async function load() {
+    try {
+      const res = await fetch('/api/tracks', { cache: 'no-store' });
+      const data = await res.json();
+      tracks = data.tracks || [];
+      stat.textContent = tracks.length
+        ? tracks.length + ' треков · ' + fmtSize(data.bytes || 0) + ' · работает без интернета'
+        : 'Скачанных треков пока нет';
+      render();
+    } catch (e) {
+      stat.textContent = 'Локальная библиотека недоступна';
+    }
+  }
+
+  q.addEventListener('input', render);
+  document.getElementById('export-light').addEventListener('click', () => {
+    if (window.WibeMusicNative) window.WibeMusicNative.exportSave(false);
+    else toast('Экспорт доступен в приложении');
+  });
+  document.getElementById('export-full').addEventListener('click', () => {
+    if (window.WibeMusicNative) window.WibeMusicNative.exportSave(true);
+    else toast('Экспорт доступен в приложении');
+  });
+  document.getElementById('import').addEventListener('click', () => {
+    if (window.WibeMusicNative) window.WibeMusicNative.importSave();
+    else toast('Импорт доступен в приложении');
+  });
+
+  // при импорте приложение перезагрузит страницу — список обновится сам
+  load();
+</script>
+</body>
+</html>

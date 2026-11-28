@@ -337,12 +337,42 @@ async def search(q: str = Query(min_length=1), scope: Literal["all", "library"] 
         except Exception as e:
             log.warning("hitmoz catalog search failed: %r", e)
             errors.append("Каталог hitmoz недоступен")
+    if scope != "library" and get_settings().cfg.catalog.musicbrainz and svc.musicbrainz is not None:
+        # MusicBrainz — второй каталог метаданных: когда Deezer ничего не нашёл (или не ответил), он добирает
+        # треки. Файла у него нет, но `mb:` трек проигрывается и скачивается обычными источниками
+        # (`app.listen._resolve_musicbrainz`), поэтому в поиске он полноценный.
+        have_tracks = bool(res and res.tracks) or bool(out.library)
+        if not have_tracks:
+            try:
+                found = await asyncio.wait_for(svc.musicbrainz.search_recordings(_mb_artist(q), _mb_title(q),
+                                                                                limit=TRACK_PAGE), 4.0)
+            except Exception as e:  # каталог не должен ломать поиск
+                log.info("musicbrainz search skipped: %r", e)
+                found = []
+            if found:
+                res = res or SearchResults(artists=[], albums=[], tracks=[])
+                res.tracks = [*res.tracks, *found]
     if res is not None:
         out.artists = res.artists
         out.albums = await annotate_albums(s, res.albums, user.id)
         out.tracks = await annotate_tracks(s, _unique(res.tracks), user.id)
     out.errors.extend(errors)
     return out
+
+
+def _mb_artist(q: str) -> str:
+    """«Кино - Группа крови» -> «Кино»: у MusicBrainz поля раздельные, а пользователь пишет одной строкой."""
+    for sep in (" - ", " – ", " — "):
+        if sep in q:
+            return q.split(sep, 1)[0].strip()
+    return ""
+
+
+def _mb_title(q: str) -> str:
+    for sep in (" - ", " – ", " — "):
+        if sep in q:
+            return q.split(sep, 1)[1].strip()
+    return q.strip()
 
 
 def _unique(tracks: list[CatalogTrack]) -> list[CatalogTrack]:

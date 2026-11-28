@@ -51,6 +51,3 @@ design-review/
 desktop/dist/
 web/tsconfig.tsbuildinfo
 
-
-# e2e run artifacts (screenshots of local checks)
-e2e/out/

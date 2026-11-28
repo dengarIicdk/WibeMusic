@@ -67,8 +67,11 @@ def _clear_caches() -> None:
     from app.library.navidrome import NavidromeAdmin, NavidromeHistory
     from app.mixes import sources, wave
     from app.providers import ytdlp
+    from app.services import svc
 
     config.get_settings.cache_clear()
+    # негативный кэш источников («этого трека у сайта нет») не должен переезжать из теста в тест
+    svc.clear_miss()
     security._fernet.cache_clear()
     accounts._failures.clear()
     auth._password_attempts.clear()

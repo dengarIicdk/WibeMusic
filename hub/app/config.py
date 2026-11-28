@@ -17,18 +17,30 @@ class SourcesCfg(BaseModel):
     # after SoundCloud and re-uploads by small channels
     # free catalogs (audius, archive, jamendo) come after the fast scrapers: they are fallbacks that still find
     # something when the scrapers are down, and extra results in the Files tab search
-    ru: list[str] = ["hitmoz", "hitmos_fm", "soundcloud", "yt_reupload", "ytdlp", "audius", "archive", "jamendo"]
+    # muzofond sits next to hitmoz: it is the same kind of fast MP3 site, kept as a second chance when hitmoz is
+    # blocked or changes its domain (mirrors and order live in config.yaml, `sources`)
+    # rutube after the music sites: it has video files (audio is extracted on download), but it is the most stable
+    # source from a Russian IP and often has what the MP3 aggregators lack
+    ru: list[str] = ["hitmoz", "muzofond", "hitmos_fm", "soundcloud", "yt_reupload", "ytdlp", "rutube", "audius",
+                     "archive", "jamendo"]
     # hitmoz first: a YouTube file opens only after the ad before the video (`ytdlp.MAX_AD_WAIT_S`)
-    default: list[str] = ["hitmoz", "ytdlp", "audius", "archive", "jamendo"]
+    default: list[str] = ["hitmoz", "muzofond", "ytdlp", "rutube", "audius", "archive", "jamendo"]
     # Tried only by downloads, after regular sources fail; never part of page prefetch.
     download_fallback: list[str] = ["soundcloud", "audius", "archive", "jamendo"]
     # re-uploads by small channels: an explicit Russian track takes one when no copy above is known to be uncensored
     reuploads: list[str] = ["yt_reupload", "soundcloud"]
     # a source's files uploaded on or after the date are not taken by listening and downloads (the Files tab shows them)
     uploaded_before: dict[str, date] = {"soundcloud": date(2026, 5, 1)}
-    # sources never asked at all: in Russia SoundCloud answers by timeout and its songs do not play, so the desktop
-    # app blocks it (`sources.blocked: [soundcloud]`) instead of paying seconds per track and finding nothing
+    # Not asked at all: SoundCloud answers by timeout in Russia and its songs do not play, so the desktop build
+    # blocked it here. Empty by default now: SoundCloud и re-uploads включены, а нужный источник из дома
+    # выключается на экране «Сеть → Источники» (или `providers.soundcloud.enabled: false`).
     blocked: list[str] = []
+    # Сколько всего секунд скачивание ждёт источники (поиск + ранжирование) на один трек. Истратив бюджет, оно
+    # уходит к тому, что уже нашлось, вместо того чтобы висеть на упавшем сайте. 0 — без ограничения.
+    search_budget_s: float = Field(default=45.0, ge=0, le=600)
+    # Все источники опрашиваются ОДНОВРЕМЕННО (каждый в своём бюджете), а не по очереди: поиск занимает
+    # максимум из таймаутов, а не их сумму. false — старая последовательная очередь.
+    parallel: bool = True
 
 
 class HitmozCfg(BaseModel):
@@ -41,6 +53,16 @@ class HitmozCfg(BaseModel):
 class HitmosFmCfg(BaseModel):
     domains: list[str] = ["rus.hitmos.fm"]
     rate_per_sec: float = 1.0
+
+
+class MuzofondCfg(BaseModel):
+    """muzofond: MP3 aggregator, server-rendered search, direct 320 kbps links through its own CDN.
+    Mirrors are tried in order: a blocked or dead domain is skipped for `HEALTH_TTL_S`."""
+
+    domains: list[str] = ["muzofond.fm", "muzofond.org"]
+    accept_language: str = "ru-RU,ru;q=0.9"
+    rate_per_sec: float = 1.0
+    max_parallel_downloads: int = 2
 
 
 class AudiusCfg(BaseModel):
@@ -88,6 +110,32 @@ class YtdlpCfg(BaseModel):
     refusal_cooldown_s: float = Field(default=900, ge=0)
 
 
+class RutubeCfg(BaseModel):
+    """Rutube: публичный JSON API поиска (`/api/search/video/`), видео отдаётся yt-dlp — HLS, поэтому
+    звук из него извлекается ffmpeg-ом при скачивании (прослушивание идёт через серверную копию)."""
+
+    api_url: str = "https://rutube.ru/api"
+    rate_per_sec: float = 1.0
+    max_parallel: int = Field(default=1, ge=1, le=4)
+    # Отбрасываем всё, что длиннее: клипы и «часовые сборники» — не трек для библиотеки
+    max_duration_s: int = Field(default=900, ge=60, le=7200)
+
+
+class ProviderCfg(BaseModel):
+    """Budgets of one provider. A site that does not answer in `search_timeout_s` is dropped from this search at
+    once (the next provider is asked in parallel or right after), and stays at the end of the queue for `down_s`."""
+
+    enabled: bool = True
+    search_timeout_s: float = Field(default=6.0, ge=1, le=60)
+    # a (track, provider) pair that found nothing is not searched again for this long: a repeat tap or a second
+    # user asking for the same song does not pay the same seconds twice. 0 disables the cache.
+    miss_cache_s: float = Field(default=300.0, ge=0, le=86400)
+    # Прокси только для этого источника (`http://…`, `https://…`, `socks5://…`). Пусто — общий из `net.proxy`
+    # или из `.env` (OUTBOUND_PROXY). Нужен, когда YouTube или заблокированный сайт открывается только через
+    # VPN, а остальное должно идти напрямую.
+    proxy: str = ""
+
+
 class MatchingCfg(BaseModel):
     artist_min_ratio: float = 0.90
     duration_tolerance_s: int = 3
@@ -117,6 +165,10 @@ class CatalogCfg(BaseModel):
     ttl_album_s: int = 7 * 86400
     ttl_search_s: int = 86400
     musicbrainz_user_agent: str = "HomeMusic/0.1 (personal music server)"
+    # MusicBrainz — второй каталог метаданных: когда Deezer ничего не нашёл (или не ответил), поиск добирает
+    # треки оттуда. Его ссылки проигрываются и скачиваются через обычные источники файлов (`mb:` ref).
+    musicbrainz: bool = True
+    musicbrainz_rate: float = 1.0  # MB просит не больше одного запроса в секунду
 
 
 class JobsCfg(BaseModel):
@@ -179,6 +231,10 @@ class AppConfig(BaseModel):
     sources: SourcesCfg = SourcesCfg()
     hitmoz: HitmozCfg = HitmozCfg()
     hitmos_fm: HitmosFmCfg = HitmosFmCfg()
+    muzofond: MuzofondCfg = MuzofondCfg()
+    rutube: RutubeCfg = RutubeCfg()
+    # per-provider budgets: `providers: {hitmoz: {search_timeout_s: 4, miss_cache_s: 600}}`
+    providers: dict[str, ProviderCfg] = {}
     soulseek: SoulseekCfg = SoulseekCfg()
     ytdlp: YtdlpCfg = YtdlpCfg()
     audius: AudiusCfg = AudiusCfg()

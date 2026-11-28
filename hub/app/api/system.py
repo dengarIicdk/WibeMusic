@@ -83,12 +83,14 @@ async def health(user: User = Depends(admin_user)):
     from app.housekeeping import smoke_test_providers
 
     providers: dict = {}
-    hitmoz = svc.providers.get("hitmoz")
-    if hitmoz is not None and hasattr(hitmoz, "health"):
-        try:
-            providers["hitmoz_domain"] = await hitmoz.health()
-        except Exception as e:
-            providers["hitmoz_domain"] = {"ok": False, "error": repr(e)}
+    # «О приложении» → диагностика: какое зеркало парсера сейчас живое (домены меняются, а кэш держит выбор)
+    for name in ("hitmoz", "hitmos_fm", "muzofond"):
+        p = svc.providers.get(name)
+        if p is not None and hasattr(p, "health"):
+            try:
+                providers[f"{name}_domain"] = await p.health()
+            except Exception as e:
+                providers[f"{name}_domain"] = {"ok": False, "error": repr(e)}
     providers["search"] = await smoke_test_providers()
     return HealthOut(ok=True, navidrome=await _navidrome_ok(), providers=providers,
                      web_build=web_build(get_settings().static_dir), capabilities=capabilities())
